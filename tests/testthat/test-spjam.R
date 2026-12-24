@@ -128,3 +128,209 @@ test_that("coef and logLik methods work", {
   ll <- logLik(fit)
   expect_true(is.finite(as.numeric(ll)))
 })
+
+small_data <- function(n = 20, seed = 11) {
+  set.seed(seed)
+  data.frame(
+    abundance = rpois(n, 5),
+    z = rnorm(n),
+    x = runif(n, 0, 3),
+    y = runif(n, 0, 3)
+  )
+}
+
+fast_control <- list(max_outer_iter = 3, n_samples = 20, verbose = FALSE)
+
+test_that("spjam() accepts a sampling specification object", {
+  dat <- small_data()
+  fit <- spjam(
+    abundance ~ 1,
+    sampling = sampling_lgcp(integration_points = 100),
+    data = dat,
+    locations = ~ x + y,
+    control = fast_control
+  )
+
+  expect_s3_class(fit, "spjam_fit")
+  expect_equal(deparse(fit$formula$sampling), "~1")
+  expect_equal(length(fit$.internal$model_data$quad_weights), 100)
+})
+
+test_that("spjam() rejects families, links and latent types without a likelihood", {
+  dat <- small_data()
+  for (fam in c("tweedie", "zi_poisson", "zi_negbin")) {
+    expect_error(
+      spjam(abundance ~ 1, data = dat, locations = ~ x + y,
+            family = spjam_family(fam), control = fast_control),
+      "not yet implemented"
+    )
+  }
+  dat$presence <- as.integer(dat$abundance > 5)
+  expect_error(
+    spjam(presence ~ 1, data = dat, locations = ~ x + y,
+          family = spjam_family("binomial", link = "probit"),
+          control = fast_control),
+    "link 'probit' is not yet implemented"
+  )
+  expect_error(
+    spjam(abundance ~ 1, data = dat, locations = ~ x + y,
+          shared = latent_correlated(), control = fast_control),
+    "latent structure 'correlated' is not yet implemented"
+  )
+})
+
+test_that("spjam() rejects responses that cannot be counts", {
+  dat <- small_data()
+
+  bad <- dat
+  bad$abundance[3] <- NA
+  expect_error(
+    spjam(abundance ~ 1, data = bad, locations = ~ x + y,
+          control = fast_control),
+    "missing or non-finite"
+  )
+
+  bad <- dat
+  bad$abundance <- bad$abundance + 0.7
+  expect_error(
+    spjam(abundance ~ 1, data = bad, locations = ~ x + y,
+          control = fast_control),
+    "non-negative whole numbers"
+  )
+
+  bad <- dat
+  bad$abundance[1] <- -1
+  expect_error(
+    spjam(abundance ~ 1, data = bad, locations = ~ x + y,
+          control = fast_control),
+    "non-negative whole numbers"
+  )
+
+  expect_error(
+    spjam(abundance ~ 1, data = dat, locations = ~ x + y,
+          family = spjam_family("binomial"), control = fast_control),
+    "exceeds the number of trials"
+  )
+})
+
+test_that("spjam() rejects missing covariates and locations", {
+  dat <- small_data()
+
+  bad <- dat
+  bad$z[2] <- NA
+  expect_error(
+    spjam(abundance ~ z, data = bad, locations = ~ x + y,
+          control = fast_control),
+    "ecological formula contain missing values"
+  )
+  expect_error(
+    spjam(abundance ~ 1, sampling = ~ z, data = bad, locations = ~ x + y,
+          control = fast_control),
+    "sampling formula contain missing values"
+  )
+
+  bad <- dat
+  bad$x[4] <- NA
+  expect_error(
+    spjam(abundance ~ 1, data = bad, locations = ~ x + y,
+          control = fast_control),
+    "locations must be numeric"
+  )
+})
+
+test_that("binomial responses given as cbind() set the number of trials", {
+  dat <- small_data()
+  dat$fail <- 3L
+  md <- prepare_model_data(
+    spjam_formula(cbind(abundance, fail) ~ 1), dat, ~ x + y,
+    spjam_family("binomial"), sampling_lgcp(100)
+  )
+
+  expect_identical(md$y, as.integer(dat$abundance))
+  expect_identical(md$n_trials, as.integer(dat$abundance + 3L))
+})
+
+test_that("quadrature design matrix follows a sampling formula without intercept", {
+  dat <- small_data()
+  md <- prepare_model_data(
+    spjam_formula(abundance ~ 1, sampling = ~ 0 + z), dat, ~ x + y,
+    spjam_family("poisson"), sampling_lgcp(100)
+  )
+
+  expect_equal(colnames(md$Z_samp), "z")
+  expect_true(all(md$Z_quad[, 1] %in% dat$z))
+
+  md <- prepare_model_data(
+    spjam_formula(abundance ~ 1, sampling = ~ z), dat, ~ x + y,
+    spjam_family("poisson"), sampling_lgcp(100)
+  )
+  expect_true(all(md$Z_quad[, 1] == 1))
+  expect_true(all(md$Z_quad[, 2] %in% dat$z))
+})
+
+test_that("logLik df counts the estimated hyperparameters", {
+  dat <- small_data()
+  fit <- spjam(
+    abundance ~ 1,
+    data = dat,
+    locations = ~ x + y,
+    shared = latent_independent(),
+    control = fast_control
+  )
+  # range and sigma for the ecological and the sampling field
+  expect_equal(attr(logLik(fit), "df"), 4)
+
+  fit <- spjam(
+    abundance ~ 1,
+    data = dat,
+    locations = ~ x + y,
+    family = spjam_family("negbin"),
+    control = fast_control
+  )
+  # three fields with range and sigma, beta_share, overdispersion
+  expect_equal(attr(logLik(fit), "df"), 8)
+})
+
+test_that("areal models map observation i to area i", {
+  dat <- small_data()
+  # Two areas share a centroid
+  dat$x[2] <- dat$x[1]
+  dat$y[2] <- dat$y[1]
+  n <- nrow(dat)
+  adj <- matrix(0, n, n)
+  idx <- cbind(seq_len(n - 1), seq_len(n - 1) + 1)
+  adj[idx] <- 1
+  adj[idx[, 2:1]] <- 1
+
+  fit <- spjam(
+    abundance ~ 1,
+    data = dat,
+    locations = ~ x + y,
+    spatial = spatial_car(adj),
+    shared = latent_independent(),
+    control = fast_control
+  )
+  md <- fit$.internal$model_data
+
+  expect_equal(md$obs_spatial_idx, seq_len(n) - 1L)
+  expect_true(all(md$quad_spatial_idx %in% (seq_len(n) - 1L)))
+  expect_false(1L %in% md$quad_spatial_idx)
+})
+
+test_that("areal models reject an adjacency matrix smaller than the data", {
+  dat <- small_data()
+  adj <- matrix(0, 5, 5)
+  adj[cbind(1:4, 2:5)] <- 1
+  adj[cbind(2:5, 1:4)] <- 1
+
+  expect_error(
+    spjam(abundance ~ 1, data = dat, locations = ~ x + y,
+          spatial = spatial_car(adj), control = fast_control),
+    "adjacency matrix has 5 rows but data has 20 rows"
+  )
+  expect_error(
+    spjam(abundance ~ 1, data = dat, locations = ~ x + y,
+          spatial = spatial_car(adj[, 1:4]), control = fast_control),
+    "must be a square matrix"
+  )
+})

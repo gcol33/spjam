@@ -48,6 +48,18 @@ validate_spjam_inputs <- function(formula, data, locations, family,
   if (!inherits(family, "spjam_family")) {
     stop("'family' must be a spjam_family object", call. = FALSE)
   }
+  canonical_links <- c(poisson = "log", negbin = "log", binomial = "logit")
+  if (!family$family %in% names(canonical_links)) {
+    stop(sprintf("family '%s' is not yet implemented. Use one of: %s.",
+                 family$family,
+                 paste0("'", names(canonical_links), "'", collapse = ", ")),
+         call. = FALSE)
+  }
+  if (!identical(family$link, canonical_links[[family$family]])) {
+    stop(sprintf("link '%s' is not yet implemented for family '%s'. Use link = '%s'.",
+                 family$link, family$family,
+                 canonical_links[[family$family]]), call. = FALSE)
+  }
 
   # Spatial
   if (!inherits(spatial, "spjam_spatial")) {
@@ -60,6 +72,11 @@ validate_spjam_inputs <- function(formula, data, locations, family,
   if (!inherits(shared, "spjam_latent")) {
     stop("'shared' must be a spjam_latent object (latent_shared, latent_independent, etc.)",
          call. = FALSE)
+  }
+  if (!shared$type %in% c("shared", "independent")) {
+    stop(sprintf(paste0("latent structure '%s' is not yet implemented. ",
+                        "Use latent_shared() or latent_independent()."),
+                 shared$type), call. = FALSE)
   }
 
   # Locations
@@ -85,6 +102,15 @@ validate_spjam_inputs <- function(formula, data, locations, family,
     if (is.null(adj)) {
       stop("spatial_car() and spatial_bym2() require an adjacency matrix",
            call. = FALSE)
+    }
+    if (!(is.matrix(adj) || inherits(adj, "Matrix")) ||
+        nrow(adj) != ncol(adj)) {
+      stop("'adjacency' must be a square matrix", call. = FALSE)
+    }
+    if (nrow(adj) < nrow(data)) {
+      stop(sprintf(paste0("adjacency matrix has %d rows but data has %d rows; ",
+                          "row i of data must be area i of the adjacency matrix"),
+                   nrow(adj), nrow(data)), call. = FALSE)
     }
   }
 

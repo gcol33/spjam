@@ -17,6 +17,7 @@ new_spjam_fit <- function(laplace_result, formula, family, spatial, shared,
       draws = laplace_result$draws,
       mode = laplace_result$mode,
       hyperparams = laplace_result$hyperparams,
+      n_hyperparams = length(laplace_result$hyperparams_raw),
       log_marginal = laplace_result$log_marginal,
       formula = formula,
       family = family,
@@ -153,7 +154,7 @@ coef.spjam_fit <- function(object, type = c("ecological", "sampling"), ...) {
 #' @export
 logLik.spjam_fit <- function(object, ...) {
   val <- object$log_marginal
-  attr(val, "df") <- length(object$hyperparams)
+  attr(val, "df") <- object$n_hyperparams
   attr(val, "nobs") <- object$n_obs
   class(val) <- "logLik"
   val

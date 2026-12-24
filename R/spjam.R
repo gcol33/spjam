@@ -90,7 +90,8 @@ spjam <- function(formula,
 
   # Build spjam_formula if raw formula provided
   if (!inherits(formula, "spjam_formula")) {
-    formula <- spjam_formula(formula, sampling = sampling)
+    sampling_formula <- if (inherits(sampling, "spjam_sampling")) NULL else sampling
+    formula <- spjam_formula(formula, sampling = sampling_formula)
   }
 
   # Default sampling spec if not provided
@@ -116,11 +117,16 @@ spjam <- function(formula,
   if (inherits(spatial, "spjam_spatial_car") ||
       inherits(spatial, "spjam_spatial_bym2")) {
     model_data$n_spatial <- spatial_info$n_spatial
-    # Remap obs to spatial units (must be provided by user for areal data)
-    # For now, assume 1:1 mapping (each observation is one area)
-    if (length(model_data$obs_spatial_idx) != nrow(data)) {
-      model_data$obs_spatial_idx <- seq(0L, nrow(data) - 1L)
-    }
+    # Each observation is one area (row i of data is row i of the adjacency
+    # matrix), so quadrature points are mapped to the area of the nearest
+    # observation instead of the nearest unique location.
+    first_obs_of_location <- match(
+      seq_len(nrow(model_data$unique_locations)) - 1L,
+      model_data$obs_spatial_idx
+    ) - 1L
+    model_data$quad_spatial_idx <-
+      first_obs_of_location[model_data$quad_spatial_idx + 1L]
+    model_data$obs_spatial_idx <- seq_len(nrow(data)) - 1L
   }
 
   # Dispatch to backend

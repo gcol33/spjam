@@ -16,6 +16,10 @@ prepare_model_data <- function(formula, data, locations, family,
     loc_mat <- as.matrix(locations)
   }
   colnames(loc_mat) <- c("x", "y")
+  if (!is.numeric(loc_mat) || any(!is.finite(loc_mat))) {
+    stop("locations must be numeric without missing or non-finite values",
+         call. = FALSE)
+  }
 
   # ----------------------------------------------------------------
   # 2. Build ecological design matrix
@@ -23,28 +27,42 @@ prepare_model_data <- function(formula, data, locations, family,
   eco_terms <- terms(formula$ecological, data = data)
   eco_mf <- model.frame(eco_terms, data = data, na.action = na.pass)
   X_eco <- model.matrix(eco_terms, data = eco_mf)
+  if (anyNA(X_eco)) {
+    stop("covariates of the ecological formula contain missing values",
+         call. = FALSE)
+  }
 
   # Response variable
   response_name <- all.vars(formula$ecological)[1]
   y <- data[[response_name]]
-  if (!is.numeric(y)) {
+  n_trials <- rep(1, length(y))
+  if (family$family == "binomial") {
+    # cbind(success, failure), otherwise one trial per observation
+    resp_expr <- formula$ecological[[2]]
+    if (is.call(resp_expr) && identical(resp_expr[[1]], quote(cbind))) {
+      y <- eval(resp_expr[[2]], data)
+      n_trials <- y + eval(resp_expr[[3]], data)
+    }
+  }
+  if (!is.numeric(y) || !is.numeric(n_trials)) {
     stop(sprintf("response variable '%s' must be numeric", response_name),
          call. = FALSE)
   }
-  y_int <- as.integer(y)
-
-  # n_trials for binomial
-  n_trials <- rep(1L, length(y_int))
-  if (family$family == "binomial") {
-    # Check for cbind(success, failure) or assume n=1
-    resp_expr <- formula$ecological[[2]]
-    if (is.call(resp_expr) && deparse(resp_expr[[1]]) == "cbind") {
-      successes <- eval(resp_expr[[2]], data)
-      failures <- eval(resp_expr[[3]], data)
-      y_int <- as.integer(successes)
-      n_trials <- as.integer(successes + failures)
-    }
+  if (any(!is.finite(y)) || any(!is.finite(n_trials))) {
+    stop(sprintf("response variable '%s' contains missing or non-finite values",
+                 response_name), call. = FALSE)
   }
+  if (any(y < 0) || any(y != round(y)) || any(n_trials != round(n_trials))) {
+    stop(sprintf("response variable '%s' must contain non-negative whole numbers",
+                 response_name), call. = FALSE)
+  }
+  if (family$family == "binomial" && any(y > n_trials)) {
+    stop(sprintf(paste0("binomial response '%s' exceeds the number of trials; ",
+                        "use 0/1 values or cbind(successes, failures)"),
+                 response_name), call. = FALSE)
+  }
+  y_int <- as.integer(y)
+  n_trials <- as.integer(n_trials)
 
   # ----------------------------------------------------------------
   # 3. Build sampling design matrix
@@ -52,6 +70,10 @@ prepare_model_data <- function(formula, data, locations, family,
   samp_terms <- terms(formula$sampling, data = data)
   samp_mf <- model.frame(samp_terms, data = data, na.action = na.pass)
   Z_samp <- model.matrix(samp_terms, data = samp_mf)
+  if (anyNA(Z_samp)) {
+    stop("covariates of the sampling formula contain missing values",
+         call. = FALSE)
+  }
 
   # ----------------------------------------------------------------
   # 4. Generate quadrature points for LGCP
@@ -118,13 +140,14 @@ generate_quadrature <- function(loc_mat, sampling_spec, Z_samp) {
   weights <- rep(area / n_actual, n_actual)
 
   # Build design matrix at quadrature points
-  # For intercept-only sampling formula, Z_quad is just a column of 1s
+  # An intercept column is 1 everywhere
   p_samp <- ncol(Z_samp)
+  is_intercept <- colnames(Z_samp) == "(Intercept)"
   Z_quad <- matrix(0.0, nrow = n_actual, ncol = p_samp)
-  Z_quad[, 1] <- 1.0  # Intercept always present
+  Z_quad[, is_intercept] <- 1.0
 
   # For non-intercept covariates, nearest-neighbor interpolation
-  if (p_samp > 1) {
+  if (!all(is_intercept)) {
     for (q in seq_len(n_actual)) {
       dists <- (loc_mat[, 1] - quad_locs[q, 1])^2 +
                (loc_mat[, 2] - quad_locs[q, 2])^2
