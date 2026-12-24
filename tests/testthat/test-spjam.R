@@ -156,6 +156,25 @@ test_that("spjam() accepts a sampling specification object", {
   expect_equal(length(fit$.internal$model_data$quad_weights), 100)
 })
 
+test_that("spjam() rejects sampling specifications the quadrature does not cover", {
+  dat <- small_data()
+  expect_error(
+    spjam(abundance ~ 1, sampling = sampling_point(~ z), data = dat,
+          locations = ~ x + y, control = fast_control),
+    "sampling process 'point' is not yet implemented"
+  )
+  expect_error(
+    spjam(abundance ~ 1, sampling = sampling_binomial(effort = "z"),
+          data = dat, locations = ~ x + y, control = fast_control),
+    "sampling process 'binomial' is not yet implemented"
+  )
+  expect_error(
+    spjam(abundance ~ 1, sampling = sampling_lgcp(boundary = "region"),
+          data = dat, locations = ~ x + y, control = fast_control),
+    "'boundary' for sampling_lgcp\\(\\) is not yet implemented"
+  )
+})
+
 test_that("spjam() rejects families, links and latent types without a likelihood", {
   dat <- small_data()
   for (fam in c("tweedie", "zi_poisson", "zi_negbin")) {

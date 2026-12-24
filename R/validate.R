@@ -79,6 +79,19 @@ validate_spjam_inputs <- function(formula, data, locations, family,
                  shared$type), call. = FALSE)
   }
 
+  # Sampling process: the quadrature is an LGCP over the bounding box of the
+  # locations
+  if (!identical(sampling_spec$type, "lgcp")) {
+    stop(sprintf(paste0("sampling process '%s' is not yet implemented. ",
+                        "Use sampling_lgcp()."),
+                 sampling_spec$type), call. = FALSE)
+  }
+  if (!is.null(sampling_spec$boundary)) {
+    stop(paste0("a 'boundary' for sampling_lgcp() is not yet implemented. ",
+                "The integration region is the bounding box of the locations."),
+         call. = FALSE)
+  }
+
   # Locations
   if (inherits(locations, "formula")) {
     # OK
