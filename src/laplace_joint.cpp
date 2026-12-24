@@ -280,45 +280,26 @@ JointLaplaceResult joint_laplace_mode(
         icar_gradient(S_shared, &grad[layout.s_shared_start], n_sp,
                       adj_row_ptr.data(), adj_col_idx.data(),
                       n_neighbors.data(), tau_shared);
-        icar_hessian_diag(&H_flat[0], n_sp, n_neighbors.data(), tau_shared);
-        // Add off-diagonal ICAR terms
-        for (int i = 0; i < n_sp; i++) {
-          for (int k = adj_row_ptr[i]; k < adj_row_ptr[i + 1]; k++) {
-            int j = adj_col_idx[k];
-            int ri = layout.s_shared_start + i;
-            int rj = layout.s_shared_start + j;
-            H_flat[ri * n_x + rj] += -tau_shared;  // Off-diagonal = -tau
-          }
-        }
+        icar_hessian_add(H_flat.data(), n_sp, n_x, layout.s_shared_start,
+                         adj_row_ptr.data(), adj_col_idx.data(),
+                         n_neighbors.data(), tau_shared);
       }
 
       // Ecological spatial field
       icar_gradient(S_eco, &grad[layout.s_eco_start], n_sp,
                     adj_row_ptr.data(), adj_col_idx.data(),
                     n_neighbors.data(), tau_eco);
-      for (int i = 0; i < n_sp; i++) {
-        int ri = layout.s_eco_start + i;
-        H_flat[ri * n_x + ri] += tau_eco * n_neighbors[i];
-        for (int k = adj_row_ptr[i]; k < adj_row_ptr[i + 1]; k++) {
-          int j = adj_col_idx[k];
-          int rj = layout.s_eco_start + j;
-          H_flat[ri * n_x + rj] += -tau_eco;
-        }
-      }
+      icar_hessian_add(H_flat.data(), n_sp, n_x, layout.s_eco_start,
+                       adj_row_ptr.data(), adj_col_idx.data(),
+                       n_neighbors.data(), tau_eco);
 
       // Sampling spatial field
       icar_gradient(S_samp, &grad[layout.s_samp_start], n_sp,
                     adj_row_ptr.data(), adj_col_idx.data(),
                     n_neighbors.data(), tau_samp);
-      for (int i = 0; i < n_sp; i++) {
-        int ri = layout.s_samp_start + i;
-        H_flat[ri * n_x + ri] += tau_samp * n_neighbors[i];
-        for (int k = adj_row_ptr[i]; k < adj_row_ptr[i + 1]; k++) {
-          int j = adj_col_idx[k];
-          int rj = layout.s_samp_start + j;
-          H_flat[ri * n_x + rj] += -tau_samp;
-        }
-      }
+      icar_hessian_add(H_flat.data(), n_sp, n_x, layout.s_samp_start,
+                       adj_row_ptr.data(), adj_col_idx.data(),
+                       n_neighbors.data(), tau_samp);
 
     } else if (spatial_type == SPATIAL_SPDE) {
       // SPDE precision
@@ -546,31 +527,16 @@ JointLaplaceResult joint_laplace_mode(
     }
   } else if (spatial_type == SPATIAL_ICAR || spatial_type == SPATIAL_BYM2) {
     if (has_shared) {
-      for (int i = 0; i < n_sp; i++) {
-        int ri = layout.s_shared_start + i;
-        H_flat[ri * n_x + ri] += tau_shared * n_neighbors[i];
-        for (int k = adj_row_ptr[i]; k < adj_row_ptr[i + 1]; k++) {
-          int rj = layout.s_shared_start + adj_col_idx[k];
-          H_flat[ri * n_x + rj] += -tau_shared;
-        }
-      }
+      icar_hessian_add(H_flat.data(), n_sp, n_x, layout.s_shared_start,
+                       adj_row_ptr.data(), adj_col_idx.data(),
+                       n_neighbors.data(), tau_shared);
     }
-    for (int i = 0; i < n_sp; i++) {
-      int ri = layout.s_eco_start + i;
-      H_flat[ri * n_x + ri] += tau_eco * n_neighbors[i];
-      for (int k = adj_row_ptr[i]; k < adj_row_ptr[i + 1]; k++) {
-        int rj = layout.s_eco_start + adj_col_idx[k];
-        H_flat[ri * n_x + rj] += -tau_eco;
-      }
-    }
-    for (int i = 0; i < n_sp; i++) {
-      int ri = layout.s_samp_start + i;
-      H_flat[ri * n_x + ri] += tau_samp * n_neighbors[i];
-      for (int k = adj_row_ptr[i]; k < adj_row_ptr[i + 1]; k++) {
-        int rj = layout.s_samp_start + adj_col_idx[k];
-        H_flat[ri * n_x + rj] += -tau_samp;
-      }
-    }
+    icar_hessian_add(H_flat.data(), n_sp, n_x, layout.s_eco_start,
+                     adj_row_ptr.data(), adj_col_idx.data(),
+                     n_neighbors.data(), tau_eco);
+    icar_hessian_add(H_flat.data(), n_sp, n_x, layout.s_samp_start,
+                     adj_row_ptr.data(), adj_col_idx.data(),
+                     n_neighbors.data(), tau_samp);
   } else if (spatial_type == SPATIAL_SPDE) {
     if (has_shared && spde_Q_shared_vals.size() > 0) {
       for (int i = 0; i < n_sp; i++) {

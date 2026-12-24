@@ -47,13 +47,21 @@ inline void icar_gradient(const double* x, double* grad, int n,
   }
 }
 
-// ICAR Hessian diagonal contribution: -d^2/dx_i^2 = tau * n_neighbors[i]
-// Off-diagonal i,j: -tau (if i~j)
-inline void icar_hessian_diag(double* H_diag, int n,
-                               const int* n_neighbors,
-                               double tau) {
+// ICAR Hessian contribution: adds tau * Q to the block of the dense
+// row-major Hessian H_flat (stride H_stride) that starts at [offset, offset].
+// Diagonal i,i: tau * n_neighbors[i]. Off-diagonal i,j: -tau (if i~j).
+inline void icar_hessian_add(double* H_flat, int n, int H_stride, int offset,
+                              const int* adj_row_ptr,
+                              const int* adj_col_idx,
+                              const int* n_neighbors,
+                              double tau) {
   for (int i = 0; i < n; i++) {
-    H_diag[i] += tau * n_neighbors[i];
+    int ri = offset + i;
+    H_flat[ri * H_stride + ri] += tau * n_neighbors[i];
+    for (int k = adj_row_ptr[i]; k < adj_row_ptr[i + 1]; k++) {
+      int rj = offset + adj_col_idx[k];
+      H_flat[ri * H_stride + rj] -= tau;
+    }
   }
 }
 
