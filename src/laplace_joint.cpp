@@ -4,6 +4,7 @@
 #include "laplace_joint.h"
 #include "likelihood.h"
 #include "linalg_utils.h"
+#include "ordering.h"
 #include <Rcpp.h>
 #include <cmath>
 #include <algorithm>
@@ -280,7 +281,7 @@ bool build_constraints(const JointModelData& d,
     }
   }
   std::vector<double> L;
-  return spjam_linalg::cholesky_dense(CCt, L, cs.log_det_CCt, cs.K);
+  return spjam_linalg::cholesky_envelope(CCt, L, cs.log_det_CCt, cs.K);
 }
 
 // Factorization of the Hessian H restricted to the subspace C x = 0.
@@ -289,12 +290,20 @@ bool build_constraints(const JointModelData& d,
 // positive definite there, so it is factorized in place of H. Solutions and
 // samples are brought back to the subspace by conditioning by kriging
 // (Rue & Held 2005, Gaussian Markov Random Fields, section 2.3.3).
+//
+// The factorization uses a bandwidth-reducing ordering of the latent vector,
+// found from the first matrix that is factorized. L is in this ordering;
+// everything else is in the original one.
 struct ConstrainedFactor {
-  std::vector<double> L;    // Cholesky factor of H + C'C
+  int n_fixed;              // Number of fixed effects at the start of x
+  std::vector<int> perm;    // Ordering: position -> index in x
+  std::vector<double> L;    // Cholesky factor of (H + C'C)[perm, perm]
   std::vector<double> W;    // (H + C'C)^{-1} C', [n x K] row-major
   std::vector<double> L_S;  // Cholesky factor of S = C W
   double log_det;           // log|Z' H Z| for an orthonormal basis Z of the
                             // subspace: log|H + C'C| + log|S| - log|C C'|
+
+  explicit ConstrainedFactor(int n_fixed_) : n_fixed(n_fixed_) {}
 
   bool factorize(const std::vector<double>& H, const ConstraintSystem& cs) {
     int n = cs.n;
@@ -312,14 +321,26 @@ struct ConstrainedFactor {
       }
     }
 
-    if (!spjam_linalg::cholesky_dense(Ht, L, log_det, n)) return false;
+    if (perm.empty()) {
+      perm = spjam_linalg::bandwidth_ordering(Ht, n, n_fixed);
+    }
+    std::vector<double> Hp(Ht.size());
+    for (int a = 0; a < n; a++) {
+      const double* Ht_row = &Ht[static_cast<size_t>(perm[a]) * n];
+      double* Hp_row = &Hp[static_cast<size_t>(a) * n];
+      for (int b = 0; b < n; b++) {
+        Hp_row[b] = Ht_row[perm[b]];
+      }
+    }
+
+    if (!spjam_linalg::cholesky_envelope(Hp, L, log_det, n)) return false;
     if (K == 0) return true;
 
     W.assign(static_cast<size_t>(n) * K, 0.0);
     std::vector<double> rhs(n), col(n);
     for (int r = 0; r < K; r++) {
       std::copy(cs.row(r), cs.row(r) + n, rhs.begin());
-      spjam_linalg::solve_cholesky(L, rhs, col, n);
+      solve(rhs, col);
       for (int i = 0; i < n; i++) {
         W[static_cast<size_t>(i) * K + r] = col[i];
       }
@@ -336,10 +357,19 @@ struct ConstrainedFactor {
       }
     }
     double log_det_S;
-    if (!spjam_linalg::cholesky_dense(S, L_S, log_det_S, K)) return false;
+    if (!spjam_linalg::cholesky_envelope(S, L_S, log_det_S, K)) return false;
 
     log_det += log_det_S - cs.log_det_CCt;
     return true;
+  }
+
+  // x = (H + C'C)^{-1} b
+  void solve(const std::vector<double>& b, std::vector<double>& x) const {
+    int n = static_cast<int>(perm.size());
+    std::vector<double> bp(n), xp(n);
+    for (int a = 0; a < n; a++) bp[a] = b[perm[a]];
+    spjam_linalg::solve_cholesky(L, bp, xp, n);
+    for (int a = 0; a < n; a++) x[perm[a]] = xp[a];
   }
 
   // v <- v - W S^{-1} C v
@@ -400,7 +430,7 @@ JointLaplaceResult joint_laplace_mode(const JointModelData& data,
   std::vector<double> grad(n);
   std::vector<double> H(static_cast<size_t>(n) * n);
   std::vector<double> delta(n), x_new(n);
-  ConstrainedFactor factor;
+  ConstrainedFactor factor(model.n_fixed());
 
   double ll_eco, ll_samp;
   double f = model.log_joint(x, ll_eco, ll_samp);
@@ -413,7 +443,7 @@ JointLaplaceResult joint_laplace_mode(const JointModelData& data,
     model.derivatives(x, grad, H);
     if (!factor.factorize(H, cs)) break;
 
-    spjam_linalg::solve_cholesky(factor.L, grad, delta, n);
+    factor.solve(grad, delta);
     factor.project(delta, cs);
 
     double slope = spjam_linalg::dot_product(grad.data(), delta.data(), n);
@@ -469,6 +499,7 @@ JointLaplaceResult joint_laplace_mode(const JointModelData& data,
   f = model.log_joint(x, ll_eco, ll_samp);
   result.log_lik_eco = ll_eco;
   result.log_lik_samp = ll_samp;
+  result.perm = factor.perm;
   result.L_flat = factor.L;
   result.kriging_flat = factor.kriging_matrix(cs);
   result.log_det_H = factor.log_det;

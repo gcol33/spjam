@@ -5,8 +5,8 @@ cpp_joint_laplace_fit <- function(y, n_trials, X_eco, family, phi_overdispersion
     .Call(`_spjam_cpp_joint_laplace_fit`, y, n_trials, X_eco, family, phi_overdispersion, Z_samp, Z_quad, quad_weights, A_obs, A_quad, Q_shared, Q_eco, Q_samp, log_det_shared, log_det_eco, log_det_samp, constraints, has_shared, beta_share, tau_beta, max_iter, tol)
 }
 
-cpp_joint_laplace_sample <- function(mode, L_flat, constraints, kriging, n_params, n_samples, seed) {
-    .Call(`_spjam_cpp_joint_laplace_sample`, mode, L_flat, constraints, kriging, n_params, n_samples, seed)
+cpp_joint_laplace_sample <- function(mode, perm, L_flat, constraints, kriging, n_params, n_samples, seed) {
+    .Call(`_spjam_cpp_joint_laplace_sample`, mode, perm, L_flat, constraints, kriging, n_params, n_samples, seed)
 }
 
 spjam_hmc_placeholder <- function() {

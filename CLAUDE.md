@@ -14,7 +14,7 @@ C++ code adapted from numdenom into spjam:
 | spjam file | numdenom source | What was adapted |
 |---|---|---|
 | `src/likelihood.h` | `src/laplace_core.cpp` lines 24-106 | Poisson, negbin, binomial log-lik + grad + neg_hess |
-| `src/linalg_utils.h` | `src/linalg_fast.h` subset | safe_exp, dot_product, dense Cholesky and triangular solves |
+| `src/linalg_utils.h` | `src/linalg_fast.h` subset | safe_exp, dot_product, envelope Cholesky and triangular solves |
 | `src/laplace_joint.h` | `src/laplace_core.h` + `src/hmc_sampler.h` (inspired) | JointModelData struct, param layout |
 | `src/laplace_joint.cpp` | `src/laplace_core.cpp` Newton-Raphson sections | Extended to joint model (2 predictors, 3 fields) |
 
@@ -57,6 +57,8 @@ kind of field is a new method and nothing else.
 **Inner loop (C++):** Newton-Raphson with backtracking line search for the
 latent field mode given hyperparameters, on the subspace of the constraints
 - Latent vector: [β_eco | β_samp | S_shared | S_eco_only | S_samp_only]
+- The Hessian is stored dense and factorized over its envelope in a reverse
+  Cuthill-McKee ordering (`src/ordering.h`), so sparse priors (SPDE) stay cheap
 - A Hessian that is not positive definite is reported (log-marginal `NaN`),
   never repaired; the objective then returns a finite penalty
 

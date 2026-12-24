@@ -44,19 +44,20 @@ BEGIN_RCPP
 END_RCPP
 }
 // cpp_joint_laplace_sample
-Rcpp::NumericMatrix cpp_joint_laplace_sample(Rcpp::NumericVector mode, Rcpp::NumericVector L_flat, Rcpp::NumericMatrix constraints, Rcpp::NumericMatrix kriging, int n_params, int n_samples, int seed);
-RcppExport SEXP _spjam_cpp_joint_laplace_sample(SEXP modeSEXP, SEXP L_flatSEXP, SEXP constraintsSEXP, SEXP krigingSEXP, SEXP n_paramsSEXP, SEXP n_samplesSEXP, SEXP seedSEXP) {
+Rcpp::NumericMatrix cpp_joint_laplace_sample(Rcpp::NumericVector mode, Rcpp::IntegerVector perm, std::vector<double> L_flat, Rcpp::NumericMatrix constraints, Rcpp::NumericMatrix kriging, int n_params, int n_samples, int seed);
+RcppExport SEXP _spjam_cpp_joint_laplace_sample(SEXP modeSEXP, SEXP permSEXP, SEXP L_flatSEXP, SEXP constraintsSEXP, SEXP krigingSEXP, SEXP n_paramsSEXP, SEXP n_samplesSEXP, SEXP seedSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type mode(modeSEXP);
-    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type L_flat(L_flatSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type perm(permSEXP);
+    Rcpp::traits::input_parameter< std::vector<double> >::type L_flat(L_flatSEXP);
     Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type constraints(constraintsSEXP);
     Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type kriging(krigingSEXP);
     Rcpp::traits::input_parameter< int >::type n_params(n_paramsSEXP);
     Rcpp::traits::input_parameter< int >::type n_samples(n_samplesSEXP);
     Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(cpp_joint_laplace_sample(mode, L_flat, constraints, kriging, n_params, n_samples, seed));
+    rcpp_result_gen = Rcpp::wrap(cpp_joint_laplace_sample(mode, perm, L_flat, constraints, kriging, n_params, n_samples, seed));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -73,7 +74,7 @@ END_RCPP
 
 static const R_CallMethodDef CallEntries[] = {
     {"_spjam_cpp_joint_laplace_fit", (DL_FUNC) &_spjam_cpp_joint_laplace_fit, 22},
-    {"_spjam_cpp_joint_laplace_sample", (DL_FUNC) &_spjam_cpp_joint_laplace_sample, 7},
+    {"_spjam_cpp_joint_laplace_sample", (DL_FUNC) &_spjam_cpp_joint_laplace_sample, 8},
     {"_spjam_spjam_hmc_placeholder", (DL_FUNC) &_spjam_spjam_hmc_placeholder, 0},
     {NULL, NULL, 0}
 };

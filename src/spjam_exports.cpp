@@ -145,6 +145,7 @@ Rcpp::List cpp_joint_laplace_fit(
   return Rcpp::List::create(
     Named("mode") = NumericVector(res.mode.begin(), res.mode.end()),
     Named("H_flat") = NumericVector(res.H_flat.begin(), res.H_flat.end()),
+    Named("perm") = IntegerVector(res.perm.begin(), res.perm.end()),
     Named("L_flat") = NumericVector(res.L_flat.begin(), res.L_flat.end()),
     Named("constraints") = as_matrix(res.C_flat, K, n),
     Named("kriging") = factorized ? as_matrix(res.kriging_flat, n, K)
@@ -162,7 +163,8 @@ Rcpp::List cpp_joint_laplace_fit(
 // [[Rcpp::export]]
 Rcpp::NumericMatrix cpp_joint_laplace_sample(
     Rcpp::NumericVector mode,
-    Rcpp::NumericVector L_flat,
+    Rcpp::IntegerVector perm,
+    std::vector<double> L_flat,
     Rcpp::NumericMatrix constraints,
     Rcpp::NumericMatrix kriging,
     int n_params,
@@ -171,30 +173,33 @@ Rcpp::NumericMatrix cpp_joint_laplace_sample(
 ) {
   int n = n_params;
   int K = constraints.nrow();
-  if (mode.size() != n ||
-      L_flat.size() != static_cast<R_xlen_t>(n) * n ||
+  if (mode.size() != n || perm.size() != n ||
+      L_flat.size() != static_cast<size_t>(n) * n ||
       (K > 0 && (constraints.ncol() != n || kriging.nrow() != n ||
                  kriging.ncol() != K))) {
-    stop("mode, L_flat, constraints and kriging do not match n_params");
+    stop("mode, perm, L_flat, constraints and kriging do not match n_params");
+  }
+  for (int a = 0; a < n; a++) {
+    if (perm[a] < 0 || perm[a] >= n) {
+      stop("perm refers to a parameter outside 1..%d", n);
+    }
   }
   NumericMatrix samples(n_samples, n);
 
   std::mt19937 rng(seed);
   std::normal_distribution<double> std_normal(0.0, 1.0);
 
-  std::vector<double> z(n), w(n), t(K);
+  std::vector<double> z(n), wp(n), w(n), t(K);
   for (int s = 0; s < n_samples; s++) {
     for (int j = 0; j < n; j++) {
       z[j] = std_normal(rng);
     }
 
-    // L is the Cholesky factor of the precision P, so w = L'^{-1} z ~ N(0, P^{-1})
-    for (int j = n - 1; j >= 0; j--) {
-      double sum = z[j];
-      for (int k = j + 1; k < n; k++) {
-        sum -= L_flat[static_cast<R_xlen_t>(k) * n + j] * w[k];
-      }
-      w[j] = sum / L_flat[static_cast<R_xlen_t>(j) * n + j];
+    // L is the Cholesky factor of the precision P in the ordering perm, so
+    // L'^{-1} z ~ N(0, P^{-1}) in that ordering
+    spjam_linalg::solve_upper_dense(L_flat, z, wp, n);
+    for (int a = 0; a < n; a++) {
+      w[perm[a]] = wp[a];
     }
 
     // Conditioning by kriging: w - kriging * (constraints * w) satisfies the

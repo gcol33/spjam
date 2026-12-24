@@ -80,35 +80,42 @@ inline void matvec_transpose_add(const double* X_flat, const double* z,
   }
 }
 
-// Dense Cholesky factorization (lower triangular)
-// H is n x n stored as flat row-major, L is output (same layout)
+// Envelope Cholesky factorization (lower triangular)
+// H is n x n stored as flat row-major, L is output (same layout). Row i of L
+// is zero left of the first nonzero of row i of H, so the work is limited to
+// the envelope of H: all of it for a dense matrix, a narrow band for a sparse
+// matrix in a bandwidth-reducing ordering.
 // Returns true and sets log_det = log|H| if H is numerically positive
 // definite. Returns false at the first pivot that is not positive and finite;
 // L and log_det are then undefined.
-inline bool cholesky_dense(const std::vector<double>& H,
-                            std::vector<double>& L,
-                            double& log_det, int n) {
-  L.assign(n * n, 0.0);
+inline bool cholesky_envelope(const std::vector<double>& H,
+                              std::vector<double>& L,
+                              double& log_det, int n) {
+  L.assign(static_cast<size_t>(n) * n, 0.0);
   log_det = 0.0;
 
-  for (int j = 0; j < n; j++) {
-    double sum = H[j * n + j];
-    for (int k = 0; k < j; k++) {
-      sum -= L[j * n + k] * L[j * n + k];
+  std::vector<int> first(n);
+  for (int i = 0; i < n; i++) {
+    const double* H_row = &H[static_cast<size_t>(i) * n];
+    double* L_i = &L[static_cast<size_t>(i) * n];
+    int f = 0;
+    while (f < i && H_row[f] == 0.0) f++;
+    first[i] = f;
+
+    for (int j = f; j < i; j++) {
+      const double* L_j = &L[static_cast<size_t>(j) * n];
+      int k = std::max(f, first[j]);
+      double sum = H_row[j];
+      if (k < j) sum -= dot_product(L_i + k, L_j + k, j - k);
+      L_i[j] = sum / L_j[j];
     }
-    if (!(sum > 0.0) || !std::isfinite(sum)) {
+
+    double pivot = H_row[i] - dot_product(L_i + f, L_i + f, i - f);
+    if (!(pivot > 0.0) || !std::isfinite(pivot)) {
       return false;
     }
-    L[j * n + j] = std::sqrt(sum);
-    log_det += std::log(L[j * n + j]);
-
-    for (int i = j + 1; i < n; i++) {
-      sum = H[i * n + j];
-      for (int k = 0; k < j; k++) {
-        sum -= L[i * n + k] * L[j * n + k];
-      }
-      L[i * n + j] = sum / L[j * n + j];
-    }
+    L_i[i] = std::sqrt(pivot);
+    log_det += std::log(L_i[i]);
   }
 
   log_det *= 2.0;  // log|H| = 2 * sum(log(diag(L)))
@@ -120,11 +127,9 @@ inline void solve_lower_dense(const std::vector<double>& L,
                                const std::vector<double>& b,
                                std::vector<double>& z, int n) {
   z = b;
-  for (int j = 0; j < n; j++) {
-    z[j] /= L[j * n + j];
-    for (int i = j + 1; i < n; i++) {
-      z[i] -= L[i * n + j] * z[j];
-    }
+  for (int i = 0; i < n; i++) {
+    const double* L_i = &L[static_cast<size_t>(i) * n];
+    z[i] = (z[i] - dot_product(L_i, z.data(), i)) / L_i[i];
   }
 }
 
@@ -134,10 +139,9 @@ inline void solve_upper_dense(const std::vector<double>& L,
                                std::vector<double>& x, int n) {
   x = z;
   for (int j = n - 1; j >= 0; j--) {
-    for (int i = j + 1; i < n; i++) {
-      x[j] -= L[i * n + j] * x[i];
-    }
-    x[j] /= L[j * n + j];
+    const double* L_j = &L[static_cast<size_t>(j) * n];
+    x[j] /= L_j[j];
+    axpy(-x[j], L_j, x.data(), j);
   }
 }
 

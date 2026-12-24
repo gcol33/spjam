@@ -115,10 +115,57 @@ test_that("a Hessian that is not positive definite is reported", {
 test_that("draws satisfy the constraints of the fields", {
   setup <- engine_setup(spatial_car(chain_adjacency(20)))
   res <- engine_fit(setup, icar_priors(setup, 2, 2, 2), beta_share = 0.5)
-  draws <- cpp_joint_laplace_sample(res$mode, res$L_flat, res$constraints,
-                                    res$kriging, res$n_params, 50L, 1L)
+  draws <- cpp_joint_laplace_sample(res$mode, res$perm, res$L_flat,
+                                    res$constraints, res$kriging,
+                                    res$n_params, 50L, 1L)
 
   expect_equal(dim(draws), c(50L, 62L))
   expect_lt(max(abs(draws %*% t(res$constraints))), 1e-10)
   expect_gt(min(apply(draws, 2, sd)), 0)
+})
+
+test_that("draws have the covariance of the constrained Laplace approximation", {
+  n <- 6
+  setup <- engine_setup(spatial_car(chain_adjacency(n)), n = n)
+  res <- engine_fit(setup, icar_priors(setup, 2, 3, 4), beta_share = 0.5)
+  draws <- cpp_joint_laplace_sample(res$mode, res$perm, res$L_flat,
+                                    res$constraints, res$kriging,
+                                    res$n_params, 40000L, 1L)
+
+  H <- matrix(res$H_flat, res$n_params)
+  Z <- qr.Q(qr(t(res$constraints)), complete = TRUE)
+  Z <- Z[, -seq_len(nrow(res$constraints))]
+  covariance <- Z %*% solve(crossprod(Z, H %*% Z), t(Z))
+  scale <- sqrt(outer(diag(covariance), diag(covariance)))
+
+  expect_lt(max(abs(cov(draws) - covariance) / scale), 0.03)
+  expect_lt(max(abs(colMeans(draws) - res$mode) / sqrt(diag(covariance))), 0.03)
+})
+
+test_that("the factor of the Hessian reproduces it in the returned ordering", {
+  setup <- engine_setup(spatial_car(chain_adjacency(20)))
+  res <- engine_fit(setup, icar_priors(setup, 2, 2, 2), beta_share = 0.5)
+  p <- res$n_params
+  L <- matrix(res$L_flat, p, byrow = TRUE)
+  P <- matrix(res$H_flat, p) + crossprod(res$constraints)
+  idx <- res$perm + 1L
+
+  expect_equal(sort(idx), seq_len(p))
+  expect_equal(tcrossprod(L), P[idx, idx], tolerance = 1e-10)
+})
+
+test_that("the factor of an SPDE model stays sparse", {
+  skip_if_not_installed("fmesher")
+  setup <- engine_setup(spatial_spde(), n_quad = 1000)
+  prior <- setup$si$precision(stats::setNames(setup$si$hyper$init,
+                                              setup$si$hyper$name))
+  fill <- function(priors, beta_share) {
+    res <- engine_fit(setup, priors, beta_share)
+    expect_true(res$converged)
+    p <- res$n_params
+    mean(res$L_flat != 0) * 2 * p / (p + 1)
+  }
+
+  expect_lt(fill(list(eco = prior, samp = prior), 0), 0.15)
+  expect_lt(fill(list(shared = prior, eco = prior, samp = prior), 0.5), 0.3)
 })

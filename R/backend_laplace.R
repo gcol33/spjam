@@ -130,6 +130,7 @@ fit_laplace_joint <- function(model_data, spatial_info, priors, shared,
 
   samples <- cpp_joint_laplace_sample(
     mode = final_result$mode,
+    perm = final_result$perm,
     L_flat = final_result$L_flat,
     constraints = final_result$constraints,
     kriging = final_result$kriging,

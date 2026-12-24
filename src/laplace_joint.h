@@ -93,8 +93,11 @@ struct JointLaplaceResult {
   std::vector<double> mode;         // Mode of the latent vector
   std::vector<double> H_flat;       // Hessian of the negative log joint density
                                     // at the mode, row-major
-  std::vector<double> L_flat;       // Cholesky factor of H + C'C, with C the
-                                    // constraints on the whole latent vector
+  std::vector<int> perm;            // Ordering of the latent vector used for
+                                    // the factorization: position -> index
+  std::vector<double> L_flat;       // Cholesky factor of (H + C'C)[perm, perm],
+                                    // with C the constraints on the whole
+                                    // latent vector
   std::vector<double> C_flat;       // C, [n_constraints_total x n] row-major
   std::vector<double> kriging_flat; // (H + C'C)^{-1} C' (C (H + C'C)^{-1} C')^{-1},
                                     // [n x n_constraints_total] row-major
