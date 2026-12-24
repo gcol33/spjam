@@ -7,120 +7,33 @@
 fit_laplace_joint <- function(model_data, spatial_info, priors, shared,
                                family, n_samples = 1000L, seed = NULL,
                                control = list(), verbose = TRUE) {
-  # ----------------------------------------------------------------
-  # 1. Set up hyperparameter vector
-  # ----------------------------------------------------------------
-  spatial_type <- spatial_info$spatial_type
   has_shared <- (shared$type == "shared")
-  latent_type <- if (has_shared) 0L else 1L  # LATENT_SHARED or LATENT_INDEPENDENT
+  hyper <- hyperparameter_table(spatial_info, has_shared, family$family)
 
-  # Hyperparameters on internal scale (log/logit transforms)
-  # [log_range_eco, log_sigma_eco, log_range_samp, log_sigma_samp,
-  #  log_range_shared, log_sigma_shared, beta_share, log_phi]
-  theta_names <- character(0)
-  theta_init <- numeric(0)
-  theta_lower <- numeric(0)
-  theta_upper <- numeric(0)
-
-  # For GP: range + sigma per field
-  # For ICAR: just log_tau per field
-  # For BYM2: log_sigma + logit_rho per field
-  # For SPDE: log_range + log_sigma per field
-
-  if (spatial_type == 0L) {  # GP
-    # Ecological field
-    init_range <- median(spatial_info$dist_mat[spatial_info$dist_mat > 0]) * 0.5
-    theta_names <- c(theta_names, "log_range_eco", "log_sigma_eco")
-    theta_init <- c(theta_init, log(init_range), log(1.0))
-    theta_lower <- c(theta_lower, log(1e-4), log(1e-4))
-    theta_upper <- c(theta_upper, log(max(spatial_info$dist_mat) * 2), log(100))
-
-    # Sampling field
-    theta_names <- c(theta_names, "log_range_samp", "log_sigma_samp")
-    theta_init <- c(theta_init, log(init_range), log(1.0))
-    theta_lower <- c(theta_lower, log(1e-4), log(1e-4))
-    theta_upper <- c(theta_upper, log(max(spatial_info$dist_mat) * 2), log(100))
-
-    if (has_shared) {
-      theta_names <- c(theta_names, "log_range_shared", "log_sigma_shared")
-      theta_init <- c(theta_init, log(init_range), log(1.0))
-      theta_lower <- c(theta_lower, log(1e-4), log(1e-4))
-      theta_upper <- c(theta_upper, log(max(spatial_info$dist_mat) * 2), log(100))
-    }
-
-  } else if (spatial_type == 1L || spatial_type == 2L) {  # ICAR or BYM2
-    theta_names <- c(theta_names, "log_tau_eco", "log_tau_samp")
-    theta_init <- c(theta_init, log(1.0), log(1.0))
-    theta_lower <- c(theta_lower, log(1e-4), log(1e-4))
-    theta_upper <- c(theta_upper, log(1e4), log(1e4))
-
-    if (has_shared) {
-      theta_names <- c(theta_names, "log_tau_shared")
-      theta_init <- c(theta_init, log(1.0))
-      theta_lower <- c(theta_lower, log(1e-4))
-      theta_upper <- c(theta_upper, log(1e4))
-    }
-
-  } else if (spatial_type == 3L) {  # SPDE
-    init_range <- median(spatial_info$dist_mat[spatial_info$dist_mat > 0]) * 0.5
-    theta_names <- c(theta_names, "log_range_eco", "log_sigma_eco")
-    theta_init <- c(theta_init, log(init_range), log(1.0))
-    theta_lower <- c(theta_lower, log(1e-4), log(1e-4))
-    theta_upper <- c(theta_upper, log(1e4), log(100))
-
-    theta_names <- c(theta_names, "log_range_samp", "log_sigma_samp")
-    theta_init <- c(theta_init, log(init_range), log(1.0))
-    theta_lower <- c(theta_lower, log(1e-4), log(1e-4))
-    theta_upper <- c(theta_upper, log(1e4), log(100))
-
-    if (has_shared) {
-      theta_names <- c(theta_names, "log_range_shared", "log_sigma_shared")
-      theta_init <- c(theta_init, log(init_range), log(1.0))
-      theta_lower <- c(theta_lower, log(1e-4), log(1e-4))
-      theta_upper <- c(theta_upper, log(1e4), log(100))
-    }
-  }
-
-  # Coupling parameter beta_share
-  if (has_shared) {
-    theta_names <- c(theta_names, "beta_share")
-    theta_init <- c(theta_init, 0.0)
-    theta_lower <- c(theta_lower, -10)
-    theta_upper <- c(theta_upper, 10)
-  }
-
-  # Overdispersion (negbin)
-  if (family$family == "negbin") {
-    theta_names <- c(theta_names, "log_phi")
-    theta_init <- c(theta_init, log(1.0))
-    theta_lower <- c(theta_lower, log(0.01))
-    theta_upper <- c(theta_upper, log(1000))
-  }
-
-  names(theta_init) <- theta_names
-
-  # ----------------------------------------------------------------
-  # 2. Objective function (negative Laplace marginal likelihood)
-  # ----------------------------------------------------------------
   tau_beta <- control$tau_beta %||% 1e-4
+  if (!is.numeric(tau_beta) || length(tau_beta) != 1 || !is.finite(tau_beta) ||
+      tau_beta <= 0) {
+    stop("control$tau_beta must be a positive number", call. = FALSE)
+  }
   max_newton <- control$max_newton %||% 50L
   newton_tol <- control$newton_tol %||% 1e-6
 
-  eval_count <- 0L
+  A_obs <- sparse_rows(spatial_info$A_obs)
+  A_quad <- sparse_rows(spatial_info$A_quad)
+  no_field <- matrix(0, 0, 0)
 
-  obj_fn <- function(theta) {
-    eval_count <<- eval_count + 1L
+  # Laplace approximation at one hyperparameter vector; NULL if a field prior
+  # does not exist there
+  laplace_at <- function(theta) {
+    names(theta) <- hyper$name
+    hp <- unpack_hyperparams(theta, spatial_info, has_shared)
+    field_priors <- lapply(hp$fields, spatial_info$precision)
+    if (any(vapply(field_priors, is.null, logical(1)))) {
+      return(NULL)
+    }
+    shared_prior <- field_priors$shared %||% list(Q = no_field, log_det = 0)
 
-    # Unpack hyperparameters
-    hp <- unpack_hyperparams(theta, theta_names, spatial_type, has_shared,
-                              family$family)
-
-    # Build spatial precision/covariance for current hyperparameters
-    spatial_args <- build_spatial_args(hp, spatial_info, model_data$n_spatial,
-                                       has_shared)
-
-    # Call C++ inner loop
-    result <- cpp_joint_laplace_fit(
+    cpp_joint_laplace_fit(
       y = model_data$y,
       n_trials = model_data$n_trials,
       X_eco = model_data$X_eco,
@@ -129,52 +42,58 @@ fit_laplace_joint <- function(model_data, spatial_info, priors, shared,
       Z_samp = model_data$Z_samp,
       Z_quad = model_data$Z_quad,
       quad_weights = model_data$quad_weights,
-      quad_spatial_idx = model_data$quad_spatial_idx,
-      spatial_type = spatial_type,
-      obs_spatial_idx = model_data$obs_spatial_idx,
-      gp_L_shared_flat = spatial_args$gp_L_shared,
-      gp_L_eco_flat = spatial_args$gp_L_eco,
-      gp_L_samp_flat = spatial_args$gp_L_samp,
-      adj_row_ptr = spatial_info$adj_row_ptr,
-      adj_col_idx = spatial_info$adj_col_idx,
-      n_neighbors_vec = spatial_info$n_neighbors,
-      tau_shared = hp$tau_shared,
-      tau_eco = hp$tau_eco,
-      tau_samp = hp$tau_samp,
-      spde_Q_row_ptr = spatial_args$spde_Q_row_ptr,
-      spde_Q_col_idx = spatial_args$spde_Q_col_idx,
-      spde_Q_shared_vals = spatial_args$spde_Q_shared_vals,
-      spde_Q_eco_vals = spatial_args$spde_Q_eco_vals,
-      spde_Q_samp_vals = spatial_args$spde_Q_samp_vals,
-      latent_type = latent_type,
+      A_obs = A_obs,
+      A_quad = A_quad,
+      Q_shared = shared_prior$Q,
+      Q_eco = field_priors$eco$Q,
+      Q_samp = field_priors$samp$Q,
+      log_det_shared = shared_prior$log_det,
+      log_det_eco = field_priors$eco$log_det,
+      log_det_samp = field_priors$samp$log_det,
+      constraints = spatial_info$constraints,
+      has_shared = has_shared,
       beta_share = hp$beta_share,
-      p_eco = model_data$p_eco,
-      p_samp = model_data$p_samp,
-      n_spatial = model_data$n_spatial,
       tau_beta = tau_beta,
       max_iter = max_newton,
       tol = newton_tol
     )
+  }
 
+  # ----------------------------------------------------------------
+  # Objective function (negative Laplace marginal likelihood)
+  # ----------------------------------------------------------------
+  eval_count <- 0L
+
+  obj_fn <- function(theta) {
+    eval_count <<- eval_count + 1L
+    result <- laplace_at(theta)
+
+    if (is.null(result) || !is.finite(result$log_marginal)) {
+      if (verbose) {
+        message(sprintf("  [eval %d] no Laplace approximation at these hyperparameters",
+                        eval_count))
+      }
+      return(no_laplace_penalty)
+    }
     if (!result$converged && verbose) {
       message(sprintf("  [eval %d] Newton did not converge (%d iters)",
                       eval_count, result$n_iter))
     }
 
-    -result$log_marginal  # Minimize negative log-marginal
+    -result$log_marginal
   }
 
   # ----------------------------------------------------------------
-  # 3. Optimize hyperparameters
+  # Optimize hyperparameters
   # ----------------------------------------------------------------
   if (verbose) message("Optimizing hyperparameters...")
 
   opt <- stats::optim(
-    par = theta_init,
+    par = stats::setNames(hyper$init, hyper$name),
     fn = obj_fn,
     method = "L-BFGS-B",
-    lower = theta_lower,
-    upper = theta_upper,
+    lower = hyper$lower,
+    upper = hyper$upper,
     control = list(
       maxit = control$max_outer_iter %||% 100L,
       trace = if (verbose) 1L else 0L
@@ -188,51 +107,22 @@ fit_laplace_joint <- function(model_data, spatial_info, priors, shared,
   }
 
   # ----------------------------------------------------------------
-  # 4. Final fit at optimal hyperparameters
+  # Final fit at optimal hyperparameters
   # ----------------------------------------------------------------
-  hp_opt <- unpack_hyperparams(opt$par, theta_names, spatial_type, has_shared,
-                                family$family)
-  spatial_args_opt <- build_spatial_args(hp_opt, spatial_info,
-                                          model_data$n_spatial, has_shared)
-
-  final_result <- cpp_joint_laplace_fit(
-    y = model_data$y,
-    n_trials = model_data$n_trials,
-    X_eco = model_data$X_eco,
-    family = family$family,
-    phi_overdispersion = hp_opt$phi,
-    Z_samp = model_data$Z_samp,
-    Z_quad = model_data$Z_quad,
-    quad_weights = model_data$quad_weights,
-    quad_spatial_idx = model_data$quad_spatial_idx,
-    spatial_type = spatial_type,
-    obs_spatial_idx = model_data$obs_spatial_idx,
-    gp_L_shared_flat = spatial_args_opt$gp_L_shared,
-    gp_L_eco_flat = spatial_args_opt$gp_L_eco,
-    gp_L_samp_flat = spatial_args_opt$gp_L_samp,
-    adj_row_ptr = spatial_info$adj_row_ptr,
-    adj_col_idx = spatial_info$adj_col_idx,
-    n_neighbors_vec = spatial_info$n_neighbors,
-    tau_shared = hp_opt$tau_shared,
-    tau_eco = hp_opt$tau_eco,
-    tau_samp = hp_opt$tau_samp,
-    spde_Q_row_ptr = spatial_args_opt$spde_Q_row_ptr,
-    spde_Q_col_idx = spatial_args_opt$spde_Q_col_idx,
-    spde_Q_shared_vals = spatial_args_opt$spde_Q_shared_vals,
-    spde_Q_eco_vals = spatial_args_opt$spde_Q_eco_vals,
-    spde_Q_samp_vals = spatial_args_opt$spde_Q_samp_vals,
-    latent_type = latent_type,
-    beta_share = hp_opt$beta_share,
-    p_eco = model_data$p_eco,
-    p_samp = model_data$p_samp,
-    n_spatial = model_data$n_spatial,
-    tau_beta = tau_beta,
-    max_iter = max_newton,
-    tol = newton_tol
-  )
+  final_result <- laplace_at(opt$par)
+  if (is.null(final_result) || !is.finite(final_result$log_marginal)) {
+    stop("the Laplace approximation does not exist at the optimised ",
+         "hyperparameters: the Hessian of the latent field is not positive ",
+         "definite", call. = FALSE)
+  }
+  if (!final_result$converged) {
+    warning("the Newton iteration for the latent field did not converge at ",
+            "the optimised hyperparameters; increase control$max_newton",
+            call. = FALSE)
+  }
 
   # ----------------------------------------------------------------
-  # 5. Sample from Laplace approximation
+  # Sample from Laplace approximation
   # ----------------------------------------------------------------
   if (verbose) message("Sampling from Laplace approximation...")
 
@@ -241,24 +131,22 @@ fit_laplace_joint <- function(model_data, spatial_info, priors, shared,
   samples <- cpp_joint_laplace_sample(
     mode = final_result$mode,
     L_flat = final_result$L_flat,
+    constraints = final_result$constraints,
+    kriging = final_result$kriging,
     n_params = final_result$n_params,
     n_samples = n_samples,
     seed = seed_val
   )
+  colnames(samples) <- make_param_names(model_data, spatial_info$n_spatial,
+                                        has_shared)
 
-  # Name the columns
-  col_names <- make_param_names(model_data, has_shared)
-  colnames(samples) <- col_names
-
-  # ----------------------------------------------------------------
-  # 6. Return results
-  # ----------------------------------------------------------------
   list(
     draws = samples,
     mode = final_result$mode,
-    hyperparams = hp_opt,
-    hyperparams_raw = opt$par,
-    log_marginal = -opt$value,
+    hyperparams = natural_hyperparams(stats::setNames(opt$par, hyper$name),
+                                      spatial_info, has_shared, family$family),
+    hyperparams_raw = stats::setNames(opt$par, hyper$name),
+    log_marginal = final_result$log_marginal,
     log_lik_eco = final_result$log_lik_eco,
     log_lik_samp = final_result$log_lik_samp,
     converged = final_result$converged && (opt$convergence == 0),
@@ -268,113 +156,91 @@ fit_laplace_joint <- function(model_data, spatial_info, priors, shared,
   )
 }
 
-#' Unpack hyperparameter vector into named list
+# Objective value where the Laplace approximation does not exist. L-BFGS-B
+# needs a finite value; this one lies above any attainable negative
+# log-marginal likelihood, so the line search backs out of such regions.
+no_laplace_penalty <- 1e100
+
+#' Names of the latent spatial fields, in the order of their hyperparameters
 #' @keywords internal
-unpack_hyperparams <- function(theta, names, spatial_type, has_shared, family) {
-  hp <- as.list(theta)
-  names(hp) <- names
-
-  out <- list(
-    tau_shared = 0, tau_eco = 0, tau_samp = 0,
-    range_eco = 0, sigma_eco = 0,
-    range_samp = 0, sigma_samp = 0,
-    range_shared = 0, sigma_shared = 0,
-    beta_share = 0, phi = 1.0
-  )
-
-  if (spatial_type == 0L || spatial_type == 3L) {  # GP or SPDE
-    out$range_eco <- exp(hp$log_range_eco)
-    out$sigma_eco <- exp(hp$log_sigma_eco)
-    out$range_samp <- exp(hp$log_range_samp)
-    out$sigma_samp <- exp(hp$log_sigma_samp)
-    if (has_shared) {
-      out$range_shared <- exp(hp$log_range_shared)
-      out$sigma_shared <- exp(hp$log_sigma_shared)
-    }
-  } else if (spatial_type == 1L || spatial_type == 2L) {  # ICAR/BYM2
-    out$tau_eco <- exp(hp$log_tau_eco)
-    out$tau_samp <- exp(hp$log_tau_samp)
-    if (has_shared) {
-      out$tau_shared <- exp(hp$log_tau_shared)
-    }
-  }
-
-  if (has_shared && !is.null(hp$beta_share)) {
-    out$beta_share <- hp$beta_share
-  }
-
-  if (family == "negbin" && !is.null(hp$log_phi)) {
-    out$phi <- exp(hp$log_phi)
-  }
-
-  out
+field_names <- function(has_shared) {
+  c("eco", "samp", if (has_shared) "shared")
 }
 
-#' Build spatial-specific arguments for C++ call
+#' Hyperparameters of the joint model on the optimisation scale
+#'
+#' The hyperparameters of one spatial field, repeated for every field with the
+#' field name as suffix, then the coupling \code{beta_share} and the
+#' overdispersion \code{log_phi} where the model has them.
+#'
+#' @return Data frame with columns \code{name}, \code{init}, \code{lower},
+#'   \code{upper}.
 #' @keywords internal
-build_spatial_args <- function(hp, spatial_info, n_spatial, has_shared) {
-  out <- list(
-    gp_L_shared = numeric(0),
-    gp_L_eco = numeric(0),
-    gp_L_samp = numeric(0),
-    spde_Q_row_ptr = integer(0),
-    spde_Q_col_idx = integer(0),
-    spde_Q_shared_vals = numeric(0),
-    spde_Q_eco_vals = numeric(0),
-    spde_Q_samp_vals = numeric(0)
-  )
-
-  if (spatial_info$spatial_type == 0L) {  # GP
-    dist_mat <- spatial_info$dist_mat
-    nu <- spatial_info$nu
-
-    out$gp_L_eco <- build_gp_cholesky(dist_mat, hp$range_eco,
-                                        hp$sigma_eco, nu)
-    out$gp_L_samp <- build_gp_cholesky(dist_mat, hp$range_samp,
-                                         hp$sigma_samp, nu)
-    if (has_shared) {
-      out$gp_L_shared <- build_gp_cholesky(dist_mat, hp$range_shared,
-                                             hp$sigma_shared, nu)
-    }
-
-  } else if (spatial_info$spatial_type == 3L) {  # SPDE
-    spde_eco <- build_spde_precision(spatial_info, hp$range_eco, hp$sigma_eco)
-    spde_samp <- build_spde_precision(spatial_info, hp$range_samp, hp$sigma_samp)
-
-    out$spde_Q_row_ptr <- spde_eco$row_ptr
-    out$spde_Q_col_idx <- spde_eco$col_idx
-    out$spde_Q_eco_vals <- spde_eco$vals
-    out$spde_Q_samp_vals <- spde_samp$vals
-
-    if (has_shared) {
-      spde_shared <- build_spde_precision(spatial_info, hp$range_shared,
-                                           hp$sigma_shared)
-      out$spde_Q_shared_vals <- spde_shared$vals
-    }
+hyperparameter_table <- function(spatial_info, has_shared, family) {
+  per_field <- lapply(field_names(has_shared), function(field) {
+    out <- spatial_info$hyper
+    out$name <- paste0(out$name, "_", field)
+    out
+  })
+  extra <- list()
+  if (has_shared) {
+    extra$beta_share <- c(0, -10, 10)
   }
+  if (family == "negbin") {
+    extra$log_phi <- c(0, log(0.01), log(1000))
+  }
+  do.call(rbind, c(per_field, list(do.call(hyper_table, extra))))
+}
 
+#' Split the hyperparameter vector into its parts
+#'
+#' @return List with \code{fields} (per field, the hyperparameter vector named
+#'   as in \code{spatial_info$hyper}), \code{beta_share} (0 without a shared
+#'   field) and \code{phi} (1 without overdispersion).
+#' @keywords internal
+unpack_hyperparams <- function(theta, spatial_info, has_shared) {
+  fields <- field_names(has_shared)
+  base_names <- spatial_info$hyper$name
+  list(
+    fields = stats::setNames(lapply(fields, function(field) {
+      stats::setNames(theta[paste0(base_names, "_", field)], base_names)
+    }), fields),
+    beta_share = if ("beta_share" %in% names(theta)) theta[["beta_share"]] else 0,
+    phi = if ("log_phi" %in% names(theta)) exp(theta[["log_phi"]]) else 1
+  )
+}
+
+#' Hyperparameters on their natural scale
+#'
+#' @return Named list, e.g. \code{range_eco}, \code{sigma_eco}, ...,
+#'   \code{beta_share}, \code{phi}.
+#' @keywords internal
+natural_hyperparams <- function(theta, spatial_info, has_shared, family) {
+  hp <- unpack_hyperparams(theta, spatial_info, has_shared)
+  out <- list()
+  for (field in names(hp$fields)) {
+    values <- spatial_info$natural(hp$fields[[field]])
+    out[paste0(names(values), "_", field)] <- as.list(unname(values))
+  }
+  if (has_shared) {
+    out$beta_share <- hp$beta_share
+  }
+  if (family == "negbin") {
+    out$phi <- hp$phi
+  }
   out
 }
 
 #' Generate parameter column names
 #' @keywords internal
-make_param_names <- function(model_data, has_shared) {
+make_param_names <- function(model_data, n_spatial, has_shared) {
   eco_names <- paste0("beta_eco_", colnames(model_data$X_eco))
   samp_names <- paste0("beta_samp_", colnames(model_data$Z_samp))
 
-  n_sp <- model_data$n_spatial
-  if (has_shared) {
-    spatial_names <- c(
-      paste0("S_shared_", seq_len(n_sp)),
-      paste0("S_eco_", seq_len(n_sp)),
-      paste0("S_samp_", seq_len(n_sp))
-    )
-  } else {
-    spatial_names <- c(
-      paste0("S_eco_", seq_len(n_sp)),
-      paste0("S_samp_", seq_len(n_sp))
-    )
-  }
+  fields <- c(if (has_shared) "shared", "eco", "samp")
+  spatial_names <- unlist(lapply(fields, function(field) {
+    paste0("S_", field, "_", seq_len(n_spatial))
+  }))
 
   c(eco_names, samp_names, spatial_names)
 }

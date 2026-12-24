@@ -2,11 +2,16 @@
 % Please edit documentation in R/backend_laplace.R
 \name{unpack_hyperparams}
 \alias{unpack_hyperparams}
-\title{Unpack hyperparameter vector into named list}
+\title{Split the hyperparameter vector into its parts}
 \usage{
-unpack_hyperparams(theta, names, spatial_type, has_shared, family)
+unpack_hyperparams(theta, spatial_info, has_shared)
+}
+\value{
+List with \code{fields} (per field, the hyperparameter vector named
+as in \code{spatial_info$hyper}), \code{beta_share} (0 without a shared
+field) and \code{phi} (1 without overdispersion).
 }
 \description{
-Unpack hyperparameter vector into named list
+Split the hyperparameter vector into its parts
 }
 \keyword{internal}

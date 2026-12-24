@@ -4,7 +4,7 @@
 \alias{make_param_names}
 \title{Generate parameter column names}
 \usage{
-make_param_names(model_data, has_shared)
+make_param_names(model_data, n_spatial, has_shared)
 }
 \description{
 Generate parameter column names

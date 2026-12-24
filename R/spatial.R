@@ -29,8 +29,14 @@ spatial_gp <- function(range_prior = NULL,
 #' @description
 #' Specifies an SPDE (stochastic partial differential equation) approximation
 #' to a Gaussian process for computational efficiency with large datasets.
+#' The field is a Matérn field with smoothness 1, represented on the vertices
+#' of a triangular mesh (Lindgren, Rue and Lindström 2011). Requires the
+#' \pkg{fmesher} package.
 #'
-#' @param mesh A mesh object defining the spatial discretization.
+#' @param mesh A mesh created by \code{fmesher::fm_mesh_2d()}. It must cover
+#'   the bounding box of the locations extended by 10\% on every side, which
+#'   is the integration region of the sampling process. If \code{NULL}, a
+#'   mesh is built from the locations.
 #' @param range_prior Prior on the practical range.
 #' @param sigma_prior Prior on the marginal standard deviation.
 #'
@@ -55,9 +61,19 @@ spatial_spde <- function(mesh = NULL,
 #'
 #' @description
 #' Specifies a conditional autoregressive (CAR) spatial effect for areal data.
+#' Row \code{i} of \code{data} is area \code{i} of the adjacency matrix.
 #'
 #' @param adjacency Adjacency matrix or neighborhood list.
 #' @param type Type of CAR: "icar" (intrinsic) or "proper".
+#'
+#' @details
+#' With \eqn{W} the adjacency matrix and \eqn{D} the diagonal matrix of the
+#' numbers of neighbours, the intrinsic CAR has precision
+#' \eqn{\tau (D - W)}. It leaves the level of the field free, so the field
+#' sums to zero within every connected group of areas. The proper CAR has
+#' precision \eqn{\tau (D - \alpha W)} with a spatial dependence parameter
+#' \eqn{0 < \alpha < 1} that is estimated, and requires every area to have
+#' at least one neighbour.
 #'
 #' @return A \code{spjam_spatial} object of type "car".
 #'
@@ -79,6 +95,15 @@ spatial_car <- function(adjacency = NULL, type = c("icar", "proper")) {
 #' @description
 #' Specifies a BYM2 (Besag-York-Mollié 2) spatial effect combining
 #' structured and unstructured components with a mixing parameter.
+#' Row \code{i} of \code{data} is area \code{i} of the adjacency matrix.
+#'
+#' @details
+#' The field is \eqn{\sigma (\sqrt{1 - \phi}\, v + \sqrt{\phi}\, u)}
+#' (Riebler et al. 2016), where \eqn{v} is independent standard normal noise
+#' and \eqn{u} is an intrinsic CAR field scaled so that the geometric mean of
+#' its marginal variances is one within every connected group of areas.
+#' \eqn{\sigma} is the marginal standard deviation and \eqn{\phi} the
+#' proportion of variance that is spatially structured; both are estimated.
 #'
 #' @param adjacency Adjacency matrix or neighborhood list.
 #' @param phi_prior Prior on the mixing parameter (proportion structured).

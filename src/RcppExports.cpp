@@ -12,8 +12,8 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // cpp_joint_laplace_fit
-Rcpp::List cpp_joint_laplace_fit(Rcpp::IntegerVector y, Rcpp::IntegerVector n_trials, Rcpp::NumericMatrix X_eco, std::string family, double phi_overdispersion, Rcpp::NumericMatrix Z_samp, Rcpp::NumericMatrix Z_quad, Rcpp::NumericVector quad_weights, Rcpp::IntegerVector quad_spatial_idx, int spatial_type, Rcpp::IntegerVector obs_spatial_idx, Rcpp::NumericVector gp_L_shared_flat, Rcpp::NumericVector gp_L_eco_flat, Rcpp::NumericVector gp_L_samp_flat, Rcpp::IntegerVector adj_row_ptr, Rcpp::IntegerVector adj_col_idx, Rcpp::IntegerVector n_neighbors_vec, double tau_shared, double tau_eco, double tau_samp, Rcpp::IntegerVector spde_Q_row_ptr, Rcpp::IntegerVector spde_Q_col_idx, Rcpp::NumericVector spde_Q_shared_vals, Rcpp::NumericVector spde_Q_eco_vals, Rcpp::NumericVector spde_Q_samp_vals, int latent_type, double beta_share, int p_eco, int p_samp, int n_spatial, double tau_beta, int max_iter, double tol);
-RcppExport SEXP _spjam_cpp_joint_laplace_fit(SEXP ySEXP, SEXP n_trialsSEXP, SEXP X_ecoSEXP, SEXP familySEXP, SEXP phi_overdispersionSEXP, SEXP Z_sampSEXP, SEXP Z_quadSEXP, SEXP quad_weightsSEXP, SEXP quad_spatial_idxSEXP, SEXP spatial_typeSEXP, SEXP obs_spatial_idxSEXP, SEXP gp_L_shared_flatSEXP, SEXP gp_L_eco_flatSEXP, SEXP gp_L_samp_flatSEXP, SEXP adj_row_ptrSEXP, SEXP adj_col_idxSEXP, SEXP n_neighbors_vecSEXP, SEXP tau_sharedSEXP, SEXP tau_ecoSEXP, SEXP tau_sampSEXP, SEXP spde_Q_row_ptrSEXP, SEXP spde_Q_col_idxSEXP, SEXP spde_Q_shared_valsSEXP, SEXP spde_Q_eco_valsSEXP, SEXP spde_Q_samp_valsSEXP, SEXP latent_typeSEXP, SEXP beta_shareSEXP, SEXP p_ecoSEXP, SEXP p_sampSEXP, SEXP n_spatialSEXP, SEXP tau_betaSEXP, SEXP max_iterSEXP, SEXP tolSEXP) {
+Rcpp::List cpp_joint_laplace_fit(Rcpp::IntegerVector y, Rcpp::IntegerVector n_trials, Rcpp::NumericMatrix X_eco, std::string family, double phi_overdispersion, Rcpp::NumericMatrix Z_samp, Rcpp::NumericMatrix Z_quad, Rcpp::NumericVector quad_weights, Rcpp::List A_obs, Rcpp::List A_quad, Rcpp::NumericMatrix Q_shared, Rcpp::NumericMatrix Q_eco, Rcpp::NumericMatrix Q_samp, double log_det_shared, double log_det_eco, double log_det_samp, Rcpp::NumericMatrix constraints, bool has_shared, double beta_share, double tau_beta, int max_iter, double tol);
+RcppExport SEXP _spjam_cpp_joint_laplace_fit(SEXP ySEXP, SEXP n_trialsSEXP, SEXP X_ecoSEXP, SEXP familySEXP, SEXP phi_overdispersionSEXP, SEXP Z_sampSEXP, SEXP Z_quadSEXP, SEXP quad_weightsSEXP, SEXP A_obsSEXP, SEXP A_quadSEXP, SEXP Q_sharedSEXP, SEXP Q_ecoSEXP, SEXP Q_sampSEXP, SEXP log_det_sharedSEXP, SEXP log_det_ecoSEXP, SEXP log_det_sampSEXP, SEXP constraintsSEXP, SEXP has_sharedSEXP, SEXP beta_shareSEXP, SEXP tau_betaSEXP, SEXP max_iterSEXP, SEXP tolSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -25,47 +25,38 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type Z_samp(Z_sampSEXP);
     Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type Z_quad(Z_quadSEXP);
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type quad_weights(quad_weightsSEXP);
-    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type quad_spatial_idx(quad_spatial_idxSEXP);
-    Rcpp::traits::input_parameter< int >::type spatial_type(spatial_typeSEXP);
-    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type obs_spatial_idx(obs_spatial_idxSEXP);
-    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type gp_L_shared_flat(gp_L_shared_flatSEXP);
-    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type gp_L_eco_flat(gp_L_eco_flatSEXP);
-    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type gp_L_samp_flat(gp_L_samp_flatSEXP);
-    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type adj_row_ptr(adj_row_ptrSEXP);
-    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type adj_col_idx(adj_col_idxSEXP);
-    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type n_neighbors_vec(n_neighbors_vecSEXP);
-    Rcpp::traits::input_parameter< double >::type tau_shared(tau_sharedSEXP);
-    Rcpp::traits::input_parameter< double >::type tau_eco(tau_ecoSEXP);
-    Rcpp::traits::input_parameter< double >::type tau_samp(tau_sampSEXP);
-    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type spde_Q_row_ptr(spde_Q_row_ptrSEXP);
-    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type spde_Q_col_idx(spde_Q_col_idxSEXP);
-    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type spde_Q_shared_vals(spde_Q_shared_valsSEXP);
-    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type spde_Q_eco_vals(spde_Q_eco_valsSEXP);
-    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type spde_Q_samp_vals(spde_Q_samp_valsSEXP);
-    Rcpp::traits::input_parameter< int >::type latent_type(latent_typeSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type A_obs(A_obsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type A_quad(A_quadSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type Q_shared(Q_sharedSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type Q_eco(Q_ecoSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type Q_samp(Q_sampSEXP);
+    Rcpp::traits::input_parameter< double >::type log_det_shared(log_det_sharedSEXP);
+    Rcpp::traits::input_parameter< double >::type log_det_eco(log_det_ecoSEXP);
+    Rcpp::traits::input_parameter< double >::type log_det_samp(log_det_sampSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type constraints(constraintsSEXP);
+    Rcpp::traits::input_parameter< bool >::type has_shared(has_sharedSEXP);
     Rcpp::traits::input_parameter< double >::type beta_share(beta_shareSEXP);
-    Rcpp::traits::input_parameter< int >::type p_eco(p_ecoSEXP);
-    Rcpp::traits::input_parameter< int >::type p_samp(p_sampSEXP);
-    Rcpp::traits::input_parameter< int >::type n_spatial(n_spatialSEXP);
     Rcpp::traits::input_parameter< double >::type tau_beta(tau_betaSEXP);
     Rcpp::traits::input_parameter< int >::type max_iter(max_iterSEXP);
     Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
-    rcpp_result_gen = Rcpp::wrap(cpp_joint_laplace_fit(y, n_trials, X_eco, family, phi_overdispersion, Z_samp, Z_quad, quad_weights, quad_spatial_idx, spatial_type, obs_spatial_idx, gp_L_shared_flat, gp_L_eco_flat, gp_L_samp_flat, adj_row_ptr, adj_col_idx, n_neighbors_vec, tau_shared, tau_eco, tau_samp, spde_Q_row_ptr, spde_Q_col_idx, spde_Q_shared_vals, spde_Q_eco_vals, spde_Q_samp_vals, latent_type, beta_share, p_eco, p_samp, n_spatial, tau_beta, max_iter, tol));
+    rcpp_result_gen = Rcpp::wrap(cpp_joint_laplace_fit(y, n_trials, X_eco, family, phi_overdispersion, Z_samp, Z_quad, quad_weights, A_obs, A_quad, Q_shared, Q_eco, Q_samp, log_det_shared, log_det_eco, log_det_samp, constraints, has_shared, beta_share, tau_beta, max_iter, tol));
     return rcpp_result_gen;
 END_RCPP
 }
 // cpp_joint_laplace_sample
-Rcpp::NumericMatrix cpp_joint_laplace_sample(Rcpp::NumericVector mode, Rcpp::NumericVector L_flat, int n_params, int n_samples, int seed);
-RcppExport SEXP _spjam_cpp_joint_laplace_sample(SEXP modeSEXP, SEXP L_flatSEXP, SEXP n_paramsSEXP, SEXP n_samplesSEXP, SEXP seedSEXP) {
+Rcpp::NumericMatrix cpp_joint_laplace_sample(Rcpp::NumericVector mode, Rcpp::NumericVector L_flat, Rcpp::NumericMatrix constraints, Rcpp::NumericMatrix kriging, int n_params, int n_samples, int seed);
+RcppExport SEXP _spjam_cpp_joint_laplace_sample(SEXP modeSEXP, SEXP L_flatSEXP, SEXP constraintsSEXP, SEXP krigingSEXP, SEXP n_paramsSEXP, SEXP n_samplesSEXP, SEXP seedSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type mode(modeSEXP);
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type L_flat(L_flatSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type constraints(constraintsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type kriging(krigingSEXP);
     Rcpp::traits::input_parameter< int >::type n_params(n_paramsSEXP);
     Rcpp::traits::input_parameter< int >::type n_samples(n_samplesSEXP);
     Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(cpp_joint_laplace_sample(mode, L_flat, n_params, n_samples, seed));
+    rcpp_result_gen = Rcpp::wrap(cpp_joint_laplace_sample(mode, L_flat, constraints, kriging, n_params, n_samples, seed));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -81,8 +72,8 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_spjam_cpp_joint_laplace_fit", (DL_FUNC) &_spjam_cpp_joint_laplace_fit, 33},
-    {"_spjam_cpp_joint_laplace_sample", (DL_FUNC) &_spjam_cpp_joint_laplace_sample, 5},
+    {"_spjam_cpp_joint_laplace_fit", (DL_FUNC) &_spjam_cpp_joint_laplace_fit, 22},
+    {"_spjam_cpp_joint_laplace_sample", (DL_FUNC) &_spjam_cpp_joint_laplace_sample, 7},
     {"_spjam_spjam_hmc_placeholder", (DL_FUNC) &_spjam_spjam_hmc_placeholder, 0},
     {NULL, NULL, 0}
 };

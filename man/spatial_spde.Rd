@@ -7,7 +7,10 @@
 spatial_spde(mesh = NULL, range_prior = NULL, sigma_prior = NULL)
 }
 \arguments{
-\item{mesh}{A mesh object defining the spatial discretization.}
+\item{mesh}{A mesh created by \code{fmesher::fm_mesh_2d()}. It must cover
+the bounding box of the locations extended by 10\\% on every side, which
+is the integration region of the sampling process. If \code{NULL}, a
+mesh is built from the locations.}
 
 \item{range_prior}{Prior on the practical range.}
 
@@ -19,4 +22,7 @@ A \code{spjam_spatial} object of type "spde".
 \description{
 Specifies an SPDE (stochastic partial differential equation) approximation
 to a Gaussian process for computational efficiency with large datasets.
+The field is a Matérn field with smoothness 1, represented on the vertices
+of a triangular mesh (Lindgren, Rue and Lindström 2011). Requires the
+\pkg{fmesher} package.
 }

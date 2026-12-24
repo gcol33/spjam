@@ -30,7 +30,7 @@ new_spjam_fit <- function(laplace_result, formula, family, spatial, shared,
       converged = laplace_result$converged,
       n_params = laplace_result$n_params,
       n_obs = nrow(data),
-      n_spatial = model_data$n_spatial,
+      n_spatial = spatial_info$n_spatial,
       p_eco = model_data$p_eco,
       p_samp = model_data$p_samp,
       .internal = list(
@@ -77,20 +77,13 @@ print.spjam_fit <- function(x, ...) {
     cat(sprintf("    %-20s  %.4f\n", samp_names[i], x$mode[samp_idx[i]]))
   }
 
-  if (x$shared$type == "shared") {
+  hp <- x$hyperparams[setdiff(names(x$hyperparams), "beta_share")]
+  if (length(hp) > 0) {
     cat("\nHyperparameters:\n")
-    hp <- x$hyperparams
-    if (hp$range_shared > 0) {
-      cat(sprintf("  range (shared): %.3f\n", hp$range_shared))
-      cat(sprintf("  sigma (shared): %.3f\n", hp$sigma_shared))
-    }
-    if (hp$range_eco > 0) {
-      cat(sprintf("  range (eco):    %.3f\n", hp$range_eco))
-      cat(sprintf("  sigma (eco):    %.3f\n", hp$sigma_eco))
-    }
-    if (hp$range_samp > 0) {
-      cat(sprintf("  range (samp):   %.3f\n", hp$range_samp))
-      cat(sprintf("  sigma (samp):   %.3f\n", hp$sigma_samp))
+    # "range_eco" is shown as "range (eco)"
+    labels <- sub("_(shared|eco|samp)$", " (\\1)", names(hp))
+    for (i in seq_along(hp)) {
+      cat(sprintf("  %-16s %.3f\n", paste0(labels[i], ":"), hp[[i]]))
     }
   }
 

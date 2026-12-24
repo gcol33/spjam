@@ -8,6 +8,70 @@
 
 using namespace Rcpp;
 
+namespace {
+
+std::vector<double> row_major(const NumericMatrix& M) {
+  int n_row = M.nrow();
+  int n_col = M.ncol();
+  std::vector<double> flat(static_cast<size_t>(n_row) * n_col);
+  for (int i = 0; i < n_row; i++) {
+    for (int j = 0; j < n_col; j++) {
+      flat[static_cast<size_t>(i) * n_col + j] = M(i, j);
+    }
+  }
+  return flat;
+}
+
+NumericMatrix as_matrix(const std::vector<double>& flat, int n_row, int n_col) {
+  NumericMatrix M(n_row, n_col);
+  for (int i = 0; i < n_row; i++) {
+    for (int j = 0; j < n_col; j++) {
+      M(i, j) = flat[static_cast<size_t>(i) * n_col + j];
+    }
+  }
+  return M;
+}
+
+// Compressed row storage from list(row_ptr, col_idx, vals), checked against
+// the expected dimensions
+spjam::SparseRows as_sparse_rows(const List& csr, int n_rows, int n_cols,
+                                 const char* what) {
+  spjam::SparseRows A;
+  A.row_ptr = as<std::vector<int>>(csr["row_ptr"]);
+  A.col_idx = as<std::vector<int>>(csr["col_idx"]);
+  A.vals = as<std::vector<double>>(csr["vals"]);
+
+  if (A.row_ptr.empty() || A.n_rows() != n_rows || A.col_idx.size() != A.vals.size() ||
+      A.row_ptr.front() != 0 ||
+      A.row_ptr.back() != static_cast<int>(A.col_idx.size())) {
+    stop("%s does not have %d rows in compressed row storage", what, n_rows);
+  }
+  for (int i = 0; i < n_rows; i++) {
+    if (A.row_ptr[i] > A.row_ptr[i + 1]) {
+      stop("%s has decreasing row pointers", what);
+    }
+  }
+  for (int j : A.col_idx) {
+    if (j < 0 || j >= n_cols) {
+      stop("%s refers to a column outside 1..%d", what, n_cols);
+    }
+  }
+  return A;
+}
+
+spjam::FieldPrior as_field_prior(const NumericMatrix& Q, double log_det,
+                                 int n_spatial, const char* what) {
+  if (Q.nrow() != n_spatial || Q.ncol() != n_spatial) {
+    stop("%s must be a %d x %d matrix", what, n_spatial, n_spatial);
+  }
+  spjam::FieldPrior prior;
+  prior.Q = row_major(Q);
+  prior.log_det = log_det;
+  return prior;
+}
+
+} // namespace
+
 // [[Rcpp::export]]
 Rcpp::List cpp_joint_laplace_fit(
     Rcpp::IntegerVector y,
@@ -18,127 +82,80 @@ Rcpp::List cpp_joint_laplace_fit(
     Rcpp::NumericMatrix Z_samp,
     Rcpp::NumericMatrix Z_quad,
     Rcpp::NumericVector quad_weights,
-    Rcpp::IntegerVector quad_spatial_idx,
-    int spatial_type,
-    Rcpp::IntegerVector obs_spatial_idx,
-    Rcpp::NumericVector gp_L_shared_flat,
-    Rcpp::NumericVector gp_L_eco_flat,
-    Rcpp::NumericVector gp_L_samp_flat,
-    Rcpp::IntegerVector adj_row_ptr,
-    Rcpp::IntegerVector adj_col_idx,
-    Rcpp::IntegerVector n_neighbors_vec,
-    double tau_shared,
-    double tau_eco,
-    double tau_samp,
-    Rcpp::IntegerVector spde_Q_row_ptr,
-    Rcpp::IntegerVector spde_Q_col_idx,
-    Rcpp::NumericVector spde_Q_shared_vals,
-    Rcpp::NumericVector spde_Q_eco_vals,
-    Rcpp::NumericVector spde_Q_samp_vals,
-    int latent_type,
+    Rcpp::List A_obs,
+    Rcpp::List A_quad,
+    Rcpp::NumericMatrix Q_shared,
+    Rcpp::NumericMatrix Q_eco,
+    Rcpp::NumericMatrix Q_samp,
+    double log_det_shared,
+    double log_det_eco,
+    double log_det_samp,
+    Rcpp::NumericMatrix constraints,
+    bool has_shared,
     double beta_share,
-    int p_eco,
-    int p_samp,
-    int n_spatial,
     double tau_beta,
     int max_iter,
     double tol
 ) {
-  // Build layout
-  spjam::JointParamLayout layout;
-  layout.p_eco = p_eco;
-  layout.p_samp = p_samp;
-  layout.n_spatial = n_spatial;
-  layout.latent_type = static_cast<spjam::LatentType>(latent_type);
-
-  layout.beta_eco_start = 0;
-  layout.beta_samp_start = p_eco;
-
-  if (latent_type == spjam::LATENT_SHARED) {
-    layout.s_shared_start = p_eco + p_samp;
-    layout.s_eco_start = p_eco + p_samp + n_spatial;
-    layout.s_samp_start = p_eco + p_samp + 2 * n_spatial;
-    layout.total_params = p_eco + p_samp + 3 * n_spatial;
-  } else {
-    layout.s_shared_start = -1;
-    layout.s_eco_start = p_eco + p_samp;
-    layout.s_samp_start = p_eco + p_samp + n_spatial;
-    layout.total_params = p_eco + p_samp + 2 * n_spatial;
-  }
-
-  // Convert Rcpp types to std::vector
   int N = y.size();
   int N_quad = quad_weights.size();
+  int n_spatial = Q_eco.nrow();
 
-  std::vector<int> y_vec(y.begin(), y.end());
-  std::vector<int> nt_vec(n_trials.begin(), n_trials.end());
-  std::vector<double> qw_vec(quad_weights.begin(), quad_weights.end());
-  std::vector<int> qs_vec(quad_spatial_idx.begin(), quad_spatial_idx.end());
-  std::vector<int> os_vec(obs_spatial_idx.begin(), obs_spatial_idx.end());
-
-  // Design matrices (row-major flat)
-  std::vector<double> X_eco_flat(N * p_eco);
-  for (int i = 0; i < N; i++) {
-    for (int j = 0; j < p_eco; j++) {
-      X_eco_flat[i * p_eco + j] = X_eco(i, j);
-    }
+  if (n_trials.size() != N || X_eco.nrow() != N || Z_samp.nrow() != N) {
+    stop("y, n_trials, X_eco and Z_samp must have one entry per observation");
+  }
+  if (Z_quad.nrow() != N_quad || Z_quad.ncol() != Z_samp.ncol()) {
+    stop("Z_quad must have one row per quadrature point and the columns of Z_samp");
+  }
+  if (constraints.nrow() > 0 && constraints.ncol() != n_spatial) {
+    stop("constraints must have %d columns", n_spatial);
   }
 
-  std::vector<double> Z_samp_flat(N * p_samp);
-  for (int i = 0; i < N; i++) {
-    for (int j = 0; j < p_samp; j++) {
-      Z_samp_flat[i * p_samp + j] = Z_samp(i, j);
-    }
+  spjam::JointModelData data;
+  data.y = as<std::vector<int>>(y);
+  data.n_trials = as<std::vector<int>>(n_trials);
+  data.X_eco_flat = row_major(X_eco);
+  data.family = family;
+  data.phi_overdispersion = phi_overdispersion;
+  data.Z_samp_flat = row_major(Z_samp);
+  data.Z_quad_flat = row_major(Z_quad);
+  data.quad_weights = as<std::vector<double>>(quad_weights);
+  data.A_obs = as_sparse_rows(A_obs, N, n_spatial, "A_obs");
+  data.A_quad = as_sparse_rows(A_quad, N_quad, n_spatial, "A_quad");
+  if (has_shared) {
+    data.prior_shared = as_field_prior(Q_shared, log_det_shared, n_spatial,
+                                       "Q_shared");
   }
+  data.prior_eco = as_field_prior(Q_eco, log_det_eco, n_spatial, "Q_eco");
+  data.prior_samp = as_field_prior(Q_samp, log_det_samp, n_spatial, "Q_samp");
+  data.n_constraints = constraints.nrow();
+  data.constraints = row_major(constraints);
+  data.beta_share = beta_share;
+  data.tau_beta = tau_beta;
+  data.layout = spjam::make_layout(X_eco.ncol(), Z_samp.ncol(), n_spatial,
+                                   has_shared);
 
-  std::vector<double> Z_quad_flat(N_quad * p_samp);
-  for (int i = 0; i < N_quad; i++) {
-    for (int j = 0; j < p_samp; j++) {
-      Z_quad_flat[i * p_samp + j] = Z_quad(i, j);
-    }
-  }
+  spjam::JointLaplaceResult res =
+    spjam::joint_laplace_mode(data, max_iter, tol);
 
-  // GP Cholesky (may be empty)
-  std::vector<double> gp_Ls(gp_L_shared_flat.begin(), gp_L_shared_flat.end());
-  std::vector<double> gp_Le(gp_L_eco_flat.begin(), gp_L_eco_flat.end());
-  std::vector<double> gp_Lp(gp_L_samp_flat.begin(), gp_L_samp_flat.end());
+  int n = data.layout.total_params;
+  int K = res.n_constraints_total;
+  bool factorized = !res.L_flat.empty();
 
-  // ICAR adjacency
-  std::vector<int> arp(adj_row_ptr.begin(), adj_row_ptr.end());
-  std::vector<int> aci(adj_col_idx.begin(), adj_col_idx.end());
-  std::vector<int> nn(n_neighbors_vec.begin(), n_neighbors_vec.end());
-
-  // SPDE
-  std::vector<int> sqrp(spde_Q_row_ptr.begin(), spde_Q_row_ptr.end());
-  std::vector<int> sqci(spde_Q_col_idx.begin(), spde_Q_col_idx.end());
-  std::vector<double> sqsv(spde_Q_shared_vals.begin(), spde_Q_shared_vals.end());
-  std::vector<double> sqev(spde_Q_eco_vals.begin(), spde_Q_eco_vals.end());
-  std::vector<double> sqpv(spde_Q_samp_vals.begin(), spde_Q_samp_vals.end());
-
-  // Run joint Laplace
-  spjam::JointLaplaceResult res = spjam::joint_laplace_mode(
-    y_vec, nt_vec, X_eco_flat, family, phi_overdispersion,
-    Z_samp_flat, Z_quad_flat, qw_vec, qs_vec,
-    spatial_type, os_vec,
-    gp_Ls, gp_Le, gp_Lp,
-    arp, aci, nn, tau_shared, tau_eco, tau_samp,
-    sqrp, sqci, sqsv, sqev, sqpv,
-    latent_type, beta_share,
-    layout, tau_beta, max_iter, tol
-  );
-
-  // Return as R list
   return Rcpp::List::create(
     Named("mode") = NumericVector(res.mode.begin(), res.mode.end()),
     Named("H_flat") = NumericVector(res.H_flat.begin(), res.H_flat.end()),
     Named("L_flat") = NumericVector(res.L_flat.begin(), res.L_flat.end()),
+    Named("constraints") = as_matrix(res.C_flat, K, n),
+    Named("kriging") = factorized ? as_matrix(res.kriging_flat, n, K)
+                                  : NumericMatrix(n, 0),
     Named("log_det_H") = res.log_det_H,
     Named("log_marginal") = res.log_marginal,
     Named("log_lik_eco") = res.log_lik_eco,
     Named("log_lik_samp") = res.log_lik_samp,
     Named("n_iter") = res.n_iter,
     Named("converged") = res.converged,
-    Named("n_params") = layout.total_params
+    Named("n_params") = n
   );
 }
 
@@ -146,37 +163,55 @@ Rcpp::List cpp_joint_laplace_fit(
 Rcpp::NumericMatrix cpp_joint_laplace_sample(
     Rcpp::NumericVector mode,
     Rcpp::NumericVector L_flat,
+    Rcpp::NumericMatrix constraints,
+    Rcpp::NumericMatrix kriging,
     int n_params,
     int n_samples,
     int seed
 ) {
   int n = n_params;
+  int K = constraints.nrow();
+  if (mode.size() != n ||
+      L_flat.size() != static_cast<R_xlen_t>(n) * n ||
+      (K > 0 && (constraints.ncol() != n || kriging.nrow() != n ||
+                 kriging.ncol() != K))) {
+    stop("mode, L_flat, constraints and kriging do not match n_params");
+  }
   NumericMatrix samples(n_samples, n);
 
   std::mt19937 rng(seed);
   std::normal_distribution<double> std_normal(0.0, 1.0);
 
+  std::vector<double> z(n), w(n), t(K);
   for (int s = 0; s < n_samples; s++) {
-    // Generate standard normal vector z
-    std::vector<double> z(n);
     for (int j = 0; j < n; j++) {
       z[j] = std_normal(rng);
     }
 
-    // Solve L' * w = z to get w ~ N(0, H^{-1})
-    // (L is Cholesky of H, so L'^{-1} z ~ N(0, H^{-1}))
-    std::vector<double> w(n);
+    // L is the Cholesky factor of the precision P, so w = L'^{-1} z ~ N(0, P^{-1})
     for (int j = n - 1; j >= 0; j--) {
       double sum = z[j];
       for (int k = j + 1; k < n; k++) {
-        sum -= L_flat[k * n + j] * w[k];
+        sum -= L_flat[static_cast<R_xlen_t>(k) * n + j] * w[k];
       }
-      w[j] = sum / L_flat[j * n + j];
+      w[j] = sum / L_flat[static_cast<R_xlen_t>(j) * n + j];
     }
 
-    // Sample = mode + w
+    // Conditioning by kriging: w - kriging * (constraints * w) satisfies the
+    // constraints and has the distribution of w given constraints * w = 0
+    for (int r = 0; r < K; r++) {
+      double sum = 0.0;
+      for (int j = 0; j < n; j++) {
+        sum += constraints(r, j) * w[j];
+      }
+      t[r] = sum;
+    }
     for (int j = 0; j < n; j++) {
-      samples(s, j) = mode[j] + w[j];
+      double corr = 0.0;
+      for (int r = 0; r < K; r++) {
+        corr += kriging(j, r) * t[r];
+      }
+      samples(s, j) = mode[j] + w[j] - corr;
     }
   }
 

@@ -80,21 +80,6 @@ prepare_model_data <- function(formula, data, locations, family,
   # ----------------------------------------------------------------
   quad <- generate_quadrature(loc_mat, sampling_spec, Z_samp)
 
-  # ----------------------------------------------------------------
-  # 5. Observation-to-spatial mapping
-  # ----------------------------------------------------------------
-  # For continuous spatial models (GP, SPDE), each observation IS a spatial unit
-  # For areal models (CAR, BYM2), obs_spatial_idx maps obs to areas
-  # For now: unique locations define spatial units
-  unique_locs <- unique(loc_mat)
-  n_spatial <- nrow(unique_locs)
-
-  # Map each observation to its spatial unit (0-based for C++)
-  obs_spatial_idx <- match(
-    paste(loc_mat[, 1], loc_mat[, 2]),
-    paste(unique_locs[, 1], unique_locs[, 2])
-  ) - 1L
-
   list(
     y = y_int,
     n_trials = n_trials,
@@ -102,11 +87,8 @@ prepare_model_data <- function(formula, data, locations, family,
     Z_samp = Z_samp,
     Z_quad = quad$Z_quad,
     quad_weights = quad$weights,
-    quad_spatial_idx = quad$spatial_idx,
+    quad_locations = quad$locations,
     locations = loc_mat,
-    unique_locations = unique_locs,
-    n_spatial = n_spatial,
-    obs_spatial_idx = obs_spatial_idx,
     p_eco = ncol(X_eco),
     p_samp = ncol(Z_samp)
   )
@@ -148,27 +130,12 @@ generate_quadrature <- function(loc_mat, sampling_spec, Z_samp) {
 
   # For non-intercept covariates, nearest-neighbor interpolation
   if (!all(is_intercept)) {
-    for (q in seq_len(n_actual)) {
-      dists <- (loc_mat[, 1] - quad_locs[q, 1])^2 +
-               (loc_mat[, 2] - quad_locs[q, 2])^2
-      nearest <- which.min(dists)
-      Z_quad[q, ] <- Z_samp[nearest, ]
-    }
-  }
-
-  # Map quadrature points to nearest spatial unit (0-based)
-  unique_locs <- unique(loc_mat)
-  quad_spatial_idx <- integer(n_actual)
-  for (q in seq_len(n_actual)) {
-    dists <- (unique_locs[, 1] - quad_locs[q, 1])^2 +
-             (unique_locs[, 2] - quad_locs[q, 2])^2
-    quad_spatial_idx[q] <- which.min(dists) - 1L
+    Z_quad <- Z_samp[nearest_row(quad_locs, loc_mat), , drop = FALSE]
   }
 
   list(
     locations = quad_locs,
     Z_quad = Z_quad,
-    weights = weights,
-    spatial_idx = quad_spatial_idx
+    weights = weights
   )
 }

@@ -16,4 +16,14 @@ A \code{spjam_spatial} object of type "car".
 }
 \description{
 Specifies a conditional autoregressive (CAR) spatial effect for areal data.
+Row \code{i} of \code{data} is area \code{i} of the adjacency matrix.
+}
+\details{
+With \eqn{W} the adjacency matrix and \eqn{D} the diagonal matrix of the
+numbers of neighbours, the intrinsic CAR has precision
+\eqn{\tau (D - W)}. It leaves the level of the field free, so the field
+sums to zero within every connected group of areas. The proper CAR has
+precision \eqn{\tau (D - \alpha W)} with a spatial dependence parameter
+\eqn{0 < \alpha < 1} that is estimated, and requires every area to have
+at least one neighbour.
 }

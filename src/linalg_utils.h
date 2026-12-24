@@ -82,7 +82,9 @@ inline void matvec_transpose_add(const double* X_flat, const double* z,
 
 // Dense Cholesky factorization (lower triangular)
 // H is n x n stored as flat row-major, L is output (same layout)
-// Returns log determinant. Returns false if not positive definite.
+// Returns true and sets log_det = log|H| if H is numerically positive
+// definite. Returns false at the first pivot that is not positive and finite;
+// L and log_det are then undefined.
 inline bool cholesky_dense(const std::vector<double>& H,
                             std::vector<double>& L,
                             double& log_det, int n) {
@@ -94,9 +96,8 @@ inline bool cholesky_dense(const std::vector<double>& H,
     for (int k = 0; k < j; k++) {
       sum -= L[j * n + k] * L[j * n + k];
     }
-    if (sum <= 0.0) {
-      // Add small jitter and retry
-      sum = 1e-6;
+    if (!(sum > 0.0) || !std::isfinite(sum)) {
+      return false;
     }
     L[j * n + j] = std::sqrt(sum);
     log_det += std::log(L[j * n + j]);

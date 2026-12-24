@@ -17,4 +17,13 @@ A \code{spjam_spatial} object of type "bym2".
 \description{
 Specifies a BYM2 (Besag-York-Mollié 2) spatial effect combining
 structured and unstructured components with a mixing parameter.
+Row \code{i} of \code{data} is area \code{i} of the adjacency matrix.
+}
+\details{
+The field is \eqn{\sigma (\sqrt{1 - \phi}\, v + \sqrt{\phi}\, u)}
+(Riebler et al. 2016), where \eqn{v} is independent standard normal noise
+and \eqn{u} is an intrinsic CAR field scaled so that the geometric mean of
+its marginal variances is one within every connected group of areas.
+\eqn{\sigma} is the marginal standard deviation and \eqn{\phi} the
+proportion of variance that is spatially structured; both are estimated.
 }

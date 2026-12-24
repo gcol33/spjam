@@ -14,11 +14,12 @@ C++ code adapted from numdenom into spjam:
 | spjam file | numdenom source | What was adapted |
 |---|---|---|
 | `src/likelihood.h` | `src/laplace_core.cpp` lines 24-106 | Poisson, negbin, binomial log-lik + grad + neg_hess |
-| `src/linalg_utils.h` | `src/linalg_fast.h` subset | safe_exp, dot_product, sparse triangular solves |
-| `src/covariance.h` | `src/hmc_svc.h` covariance functions | exponential, Matérn 3/2, Matérn 5/2 |
-| `src/spatial_precision.h` | `src/laplace_core.cpp` spatial sections + `src/hmc_gp.h` | ICAR, BYM2, GP NNGP, SPDE precision |
+| `src/linalg_utils.h` | `src/linalg_fast.h` subset | safe_exp, dot_product, dense Cholesky and triangular solves |
 | `src/laplace_joint.h` | `src/laplace_core.h` + `src/hmc_sampler.h` (inspired) | JointModelData struct, param layout |
 | `src/laplace_joint.cpp` | `src/laplace_core.cpp` Newton-Raphson sections | Extended to joint model (2 predictors, 3 fields) |
+
+The spatial priors (Matérn GP, ICAR, proper CAR, BYM2, SPDE) are built in R
+(`R/prepare_spatial.R`) and reach the engine as dense precision matrices.
 
 When numdenom updates beyond v1.3.0, audit the files above for:
 - Bug fixes in likelihood functions
@@ -42,11 +43,22 @@ devtools::check()
 User API: spjam() → validate → prepare_data → prepare_spatial → backend_laplace → C++ engine → spjam_fit
 ```
 
-**Outer loop (R):** Hyperparameter optimization via `optim(method="L-BFGS-B")`
-- Hyperparameters: range, sigma (per spatial field), β_share, overdispersion
+**Spatial structure (R):** `prepare_spatial_structure()` has one method per
+`spatial_*()` specification. Each returns the same description of one latent
+field: projections `A_obs`/`A_quad` from basis functions to observations and
+quadrature points, linear `constraints`, a `hyper` table (name, init, bounds),
+`precision(theta)` giving the dense prior precision and its log-determinant,
+and `natural(theta)`. Backend and engine use only this description, so a new
+kind of field is a new method and nothing else.
 
-**Inner loop (C++):** Newton-Raphson for latent field mode given hyperparameters
+**Outer loop (R):** Hyperparameter optimization via `optim(method="L-BFGS-B")`
+- Hyperparameters: those of the spatial field (per field), β_share, overdispersion
+
+**Inner loop (C++):** Newton-Raphson with backtracking line search for the
+latent field mode given hyperparameters, on the subspace of the constraints
 - Latent vector: [β_eco | β_samp | S_shared | S_eco_only | S_samp_only]
+- A Hessian that is not positive definite is reported (log-marginal `NaN`),
+  never repaired; the objective then returns a finite penalty
 
 ## Naming Conventions
 

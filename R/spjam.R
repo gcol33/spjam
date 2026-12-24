@@ -109,25 +109,8 @@ spjam <- function(formula,
   model_data <- prepare_model_data(formula, data, locations, family,
                                     sampling_spec)
 
-  # Prepare spatial structure (GP Cholesky, ICAR CSR, SPDE matrices)
+  # Prepare spatial structure (projections, prior precision, constraints)
   spatial_info <- prepare_spatial_structure(spatial, model_data)
-
-  # For areal models, override n_spatial from adjacency matrix
-
-  if (inherits(spatial, "spjam_spatial_car") ||
-      inherits(spatial, "spjam_spatial_bym2")) {
-    model_data$n_spatial <- spatial_info$n_spatial
-    # Each observation is one area (row i of data is row i of the adjacency
-    # matrix), so quadrature points are mapped to the area of the nearest
-    # observation instead of the nearest unique location.
-    first_obs_of_location <- match(
-      seq_len(nrow(model_data$unique_locations)) - 1L,
-      model_data$obs_spatial_idx
-    ) - 1L
-    model_data$quad_spatial_idx <-
-      first_obs_of_location[model_data$quad_spatial_idx + 1L]
-    model_data$obs_spatial_idx <- seq_len(nrow(data)) - 1L
-  }
 
   # Dispatch to backend
   if (backend == "hmc") {

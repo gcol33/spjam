@@ -329,11 +329,108 @@ test_that("areal models map observation i to area i", {
     shared = latent_independent(),
     control = fast_control
   )
-  md <- fit$.internal$model_data
+  si <- fit$.internal$spatial_info
 
-  expect_equal(md$obs_spatial_idx, seq_len(n) - 1L)
-  expect_true(all(md$quad_spatial_idx %in% (seq_len(n) - 1L)))
-  expect_false(1L %in% md$quad_spatial_idx)
+  expect_equal(as.matrix(si$A_obs), diag(n), ignore_attr = TRUE)
+  # Every quadrature point lies in one area; the second of two areas with
+  # the same centroid receives none
+  expect_true(all(Matrix::rowSums(si$A_quad) == 1))
+  expect_equal(sum(si$A_quad[, 2]), 0)
+})
+
+test_that("an intrinsic CAR model with a shared field is fitted", {
+  dat <- small_data()
+  n <- nrow(dat)
+  fit <- spjam(
+    abundance ~ 1,
+    data = dat,
+    locations = ~ x + y,
+    spatial = spatial_car(chain_adjacency(n)),
+    shared = latent_shared(),
+    control = list(max_outer_iter = 20, n_samples = 50, verbose = FALSE),
+    seed = 1
+  )
+
+  expect_true(is.finite(fit$log_marginal))
+  expect_true(all(is.finite(fit$draws)))
+  expect_named(fit$hyperparams,
+               c("tau_eco", "tau_samp", "tau_shared", "beta_share"))
+  for (field in c("S_shared_", "S_eco_", "S_samp_")) {
+    cols <- startsWith(colnames(fit$draws), field)
+    expect_lt(max(abs(rowSums(fit$draws[, cols]))), 1e-8)
+  }
+  expect_output(print(fit), "tau \\(shared\\):")
+})
+
+test_that("BYM2 and proper CAR models estimate their own hyperparameters", {
+  dat <- small_data()
+  adj <- chain_adjacency(nrow(dat))
+  fit_with <- function(spatial) {
+    spjam(abundance ~ 1, data = dat, locations = ~ x + y, spatial = spatial,
+          shared = latent_independent(), control = fast_control, seed = 1)
+  }
+
+  bym2 <- fit_with(spatial_bym2(adj))
+  expect_named(bym2$hyperparams,
+               c("sigma_eco", "phi_eco", "sigma_samp", "phi_samp"))
+  expect_true(all(unlist(bym2$hyperparams[c("phi_eco", "phi_samp")]) > 0 &
+                    unlist(bym2$hyperparams[c("phi_eco", "phi_samp")]) < 1))
+  expect_equal(attr(logLik(bym2), "df"), 4)
+
+  proper <- fit_with(spatial_car(adj, type = "proper"))
+  expect_named(proper$hyperparams,
+               c("tau_eco", "alpha_eco", "tau_samp", "alpha_samp"))
+
+  icar <- fit_with(spatial_car(adj))
+  expect_named(icar$hyperparams, c("tau_eco", "tau_samp"))
+  expect_false(isTRUE(all.equal(bym2$log_marginal, icar$log_marginal)))
+  expect_false(isTRUE(all.equal(proper$log_marginal, icar$log_marginal)))
+})
+
+test_that("an SPDE model is fitted on the vertices of the mesh", {
+  skip_if_not_installed("fmesher")
+  dat <- small_data()
+  mesh <- fmesher::fm_mesh_2d(
+    loc.domain = cbind(c(-1, 4, 4, -1), c(-1, -1, 4, 4)),
+    max.edge = 1.5
+  )
+  fit <- spjam(
+    abundance ~ 1,
+    data = dat,
+    locations = ~ x + y,
+    spatial = spatial_spde(mesh = mesh),
+    sampling = sampling_lgcp(integration_points = 100),
+    control = fast_control,
+    seed = 1
+  )
+
+  expect_equal(fit$n_spatial, mesh$n)
+  expect_equal(fit$n_params, 2 + 3 * mesh$n)
+  expect_true(is.finite(fit$log_marginal))
+  expect_true(all(is.finite(fit$draws)))
+  expect_named(fit$hyperparams,
+               c("range_eco", "sigma_eco", "range_samp", "sigma_samp",
+                 "range_shared", "sigma_shared", "beta_share"))
+  expect_equal(dim(fit$.internal$spatial_info$A_obs), c(nrow(dat), mesh$n))
+})
+
+test_that("an SPDE mesh must cover the integration region", {
+  skip_if_not_installed("fmesher")
+  dat <- small_data()
+  mesh <- fmesher::fm_mesh_2d(
+    loc.domain = cbind(c(1, 2, 2, 1), c(1, 1, 2, 2)),
+    max.edge = 1, offset = 0.01
+  )
+  expect_error(
+    spjam(abundance ~ 1, data = dat, locations = ~ x + y,
+          spatial = spatial_spde(mesh = mesh), control = fast_control),
+    "lie outside the mesh"
+  )
+  expect_error(
+    spjam(abundance ~ 1, data = dat, locations = ~ x + y,
+          spatial = spatial_spde(mesh = "not a mesh"), control = fast_control),
+    "must be a mesh created by fmesher::fm_mesh_2d"
+  )
 })
 
 test_that("areal models reject an adjacency matrix smaller than the data", {

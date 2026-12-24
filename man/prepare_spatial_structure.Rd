@@ -2,12 +2,32 @@
 % Please edit documentation in R/prepare_spatial.R
 \name{prepare_spatial_structure}
 \alias{prepare_spatial_structure}
-\title{Prepare spatial structure for C++ backend}
+\title{Prepare spatial structure for the Laplace engine}
 \usage{
 prepare_spatial_structure(spatial, model_data)
 }
 \description{
-S3 generic that dispatches on spatial specification class to build
-C++-ready data structures.
+S3 generic that dispatches on the spatial specification. Every method
+describes one latent spatial field in the same terms, so that the engine
+does not depend on the kind of field:
+}
+\details{
+\describe{
+\item{n_spatial}{Number of basis functions (locations, areas or mesh
+vertices).}
+\item{A_obs, A_quad}{Sparse projections from the basis functions to the
+observations and to the quadrature points.}
+\item{constraints}{Matrix with one row per linear constraint
+\code{constraints \%*\% field = 0}.}
+\item{hyper}{Data frame of the hyperparameters of one field on the
+optimisation scale: \code{name}, \code{init}, \code{lower},
+\code{upper}.}
+\item{precision}{Function of the named hyperparameter vector returning
+\code{list(Q, log_det)}: the dense prior precision and its
+log-determinant on the subspace that the constraints leave free, or
+\code{NULL} when the prior does not exist at these values.}
+\item{natural}{Function of the named hyperparameter vector returning the
+hyperparameters on their natural scale.}
+}
 }
 \keyword{internal}

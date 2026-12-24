@@ -1,255 +1,392 @@
-#' Prepare spatial structure for C++ backend
+#' Prepare spatial structure for the Laplace engine
 #'
-#' S3 generic that dispatches on spatial specification class to build
-#' C++-ready data structures.
+#' S3 generic that dispatches on the spatial specification. Every method
+#' describes one latent spatial field in the same terms, so that the engine
+#' does not depend on the kind of field:
+#'
+#' \describe{
+#'   \item{n_spatial}{Number of basis functions (locations, areas or mesh
+#'     vertices).}
+#'   \item{A_obs, A_quad}{Sparse projections from the basis functions to the
+#'     observations and to the quadrature points.}
+#'   \item{constraints}{Matrix with one row per linear constraint
+#'     \code{constraints \%*\% field = 0}.}
+#'   \item{hyper}{Data frame of the hyperparameters of one field on the
+#'     optimisation scale: \code{name}, \code{init}, \code{lower},
+#'     \code{upper}.}
+#'   \item{precision}{Function of the named hyperparameter vector returning
+#'     \code{list(Q, log_det)}: the dense prior precision and its
+#'     log-determinant on the subspace that the constraints leave free, or
+#'     \code{NULL} when the prior does not exist at these values.}
+#'   \item{natural}{Function of the named hyperparameter vector returning the
+#'     hyperparameters on their natural scale.}
+#' }
 #'
 #' @keywords internal
 prepare_spatial_structure <- function(spatial, model_data) {
   UseMethod("prepare_spatial_structure")
 }
 
-#' @keywords internal
+#' @exportS3Method
 prepare_spatial_structure.spjam_spatial_gp <- function(spatial, model_data) {
-  locs <- model_data$unique_locations
+  locs <- unique(model_data$locations)
   n <- nrow(locs)
   nu <- spatial$nu
-
-  # For moderate n, use dense GP covariance
-  # Build distance matrix
   dist_mat <- as.matrix(dist(locs))
+  max_dist <- max(dist_mat)
 
   list(
     type = "gp",
-    spatial_type = 0L,  # SPATIAL_GP
     n_spatial = n,
-    coords = locs,
-    dist_mat = dist_mat,
-    nu = nu,
-    # Adjacency fields (empty for GP)
-    adj_row_ptr = integer(0),
-    adj_col_idx = integer(0),
-    n_neighbors = integer(0),
-    # SPDE fields (empty for GP)
-    spde_Q_row_ptr = integer(0),
-    spde_Q_col_idx = integer(0)
-  )
-}
-
-#' @keywords internal
-prepare_spatial_structure.spjam_spatial_car <- function(spatial, model_data) {
-  adj <- spatial$adjacency
-
-  # Convert adjacency to CSR format
-  csr <- adjacency_to_csr(adj)
-  n <- nrow(adj)
-
-  list(
-    type = "car",
-    spatial_type = 1L,  # SPATIAL_ICAR
-    n_spatial = n,
-    adj_row_ptr = csr$row_ptr,
-    adj_col_idx = csr$col_idx,
-    n_neighbors = csr$n_neighbors,
-    car_type = spatial$car_type,
-    # GP fields (empty)
-    coords = matrix(0, 0, 2),
-    dist_mat = matrix(0, 0, 0),
-    nu = 1.5,
-    # SPDE fields (empty)
-    spde_Q_row_ptr = integer(0),
-    spde_Q_col_idx = integer(0)
-  )
-}
-
-#' @keywords internal
-prepare_spatial_structure.spjam_spatial_bym2 <- function(spatial, model_data) {
-  adj <- spatial$adjacency
-
-  csr <- adjacency_to_csr(adj)
-  n <- nrow(adj)
-
-  # Compute BYM2 scaling factor (geometric mean of marginal variances)
-  scale_factor <- compute_bym2_scale(adj)
-
-  list(
-    type = "bym2",
-    spatial_type = 2L,  # SPATIAL_BYM2
-    n_spatial = n,
-    adj_row_ptr = csr$row_ptr,
-    adj_col_idx = csr$col_idx,
-    n_neighbors = csr$n_neighbors,
-    scale_factor = scale_factor,
-    # GP fields (empty)
-    coords = matrix(0, 0, 2),
-    dist_mat = matrix(0, 0, 0),
-    nu = 1.5,
-    # SPDE fields (empty)
-    spde_Q_row_ptr = integer(0),
-    spde_Q_col_idx = integer(0)
-  )
-}
-
-#' @keywords internal
-prepare_spatial_structure.spjam_spatial_spde <- function(spatial, model_data) {
-  locs <- model_data$unique_locations
-  n <- nrow(locs)
-
-  # Build SPDE mesh and matrices
-  if (!is.null(spatial$mesh)) {
-    mesh <- spatial$mesh
-  } else {
-    if (!requireNamespace("fmesher", quietly = TRUE)) {
-      stop("fmesher package required for spatial_spde(). Install with: ",
-           "install.packages('fmesher')", call. = FALSE)
+    A_obs = index_projection(nearest_row(model_data$locations, locs), n),
+    A_quad = index_projection(nearest_row(model_data$quad_locations, locs), n),
+    constraints = matrix(0, 0, n),
+    hyper = hyper_table(
+      log_range = c(log(default_range(dist_mat)), log(1e-4), log(max_dist * 2)),
+      log_sigma = c(0, log(1e-4), log(100))
+    ),
+    precision = function(theta) {
+      covariance_precision(
+        matern_covariance(dist_mat, exp(theta[["log_range"]]),
+                          exp(theta[["log_sigma"]]), nu)
+      )
+    },
+    natural = function(theta) {
+      c(range = exp(theta[["log_range"]]), sigma = exp(theta[["log_sigma"]]))
     }
-    mesh <- fmesher::fm_mesh_2d(loc = locs, max.edge = c(0.1, 0.3) * max(dist(locs)))
+  )
+}
+
+#' @exportS3Method
+prepare_spatial_structure.spjam_spatial_car <- function(spatial, model_data) {
+  W <- as_adjacency_matrix(spatial$adjacency)
+  n <- nrow(W)
+  D <- diag(rowSums(W), n)
+
+  if (spatial$car_type == "proper") {
+    if (any(rowSums(W) == 0)) {
+      stop("spatial_car(type = 'proper') requires every area to have at least ",
+           "one neighbour", call. = FALSE)
+    }
+    constraints <- matrix(0, 0, n)
+    hyper <- hyper_table(
+      log_tau = c(0, log(1e-4), log(1e4)),
+      logit_alpha = c(0, stats::qlogis(0.001), stats::qlogis(0.999))
+    )
+    # Q = tau * (D - alpha * W) is positive definite for 0 < alpha < 1
+    precision <- function(theta) {
+      tau <- exp(theta[["log_tau"]])
+      M <- D - stats::plogis(theta[["logit_alpha"]]) * W
+      list(Q = tau * M, log_det = n * log(tau) + log_determinant(M))
+    }
+    natural <- function(theta) {
+      c(tau = exp(theta[["log_tau"]]),
+        alpha = stats::plogis(theta[["logit_alpha"]]))
+    }
+  } else {
+    # Q = tau * (D - W) leaves the level of every connected component free;
+    # a sum-to-zero constraint per component identifies it
+    Q_struct <- D - W
+    constraints <- component_constraints(W)
+    rank <- n - nrow(constraints)
+    log_pdet <- log_determinant(Q_struct + crossprod(constraints)) -
+      sum(log(rowSums(constraints)))
+    hyper <- hyper_table(log_tau = c(0, log(1e-4), log(1e4)))
+    precision <- function(theta) {
+      tau <- exp(theta[["log_tau"]])
+      list(Q = tau * Q_struct, log_det = rank * log(tau) + log_pdet)
+    }
+    natural <- function(theta) c(tau = exp(theta[["log_tau"]]))
   }
 
-  # Build FEM matrices from mesh
-  fem <- fmesher::fm_fem(mesh)
-  C_mat <- fem$c0  # Mass matrix
-  G_mat <- fem$g1  # Stiffness matrix
+  c(
+    list(type = "car", car_type = spatial$car_type, n_spatial = n),
+    areal_projections(model_data, n),
+    list(constraints = constraints, hyper = hyper, precision = precision,
+         natural = natural)
+  )
+}
 
-  # Projection matrix (maps mesh vertices to observation locations)
-  A_mat <- fmesher::fm_basis(mesh, loc = locs)
+#' @exportS3Method
+prepare_spatial_structure.spjam_spatial_bym2 <- function(spatial, model_data) {
+  W <- as_adjacency_matrix(spatial$adjacency)
+  n <- nrow(W)
+  R_struct <- scaled_icar_covariance(W)
+  I_n <- diag(n)
 
-  # SPDE precision structure: Q = tau^2 * (kappa^4 * C + 2*kappa^2 * G1 + G2)
-  # We pass the sparse matrices and let the hyperparameter loop build Q
-  # For now, store the components
+  c(
+    list(type = "bym2", n_spatial = n),
+    areal_projections(model_data, n),
+    list(
+      constraints = matrix(0, 0, n),
+      hyper = hyper_table(
+        log_sigma = c(0, log(1e-4), log(100)),
+        logit_phi = c(0, stats::qlogis(0.001), stats::qlogis(0.999))
+      ),
+      # field = sigma * (sqrt(1 - phi) * iid + sqrt(phi) * scaled ICAR)
+      precision = function(theta) {
+        sigma <- exp(theta[["log_sigma"]])
+        phi <- stats::plogis(theta[["logit_phi"]])
+        covariance_precision(sigma^2 * ((1 - phi) * I_n + phi * R_struct))
+      },
+      natural = function(theta) {
+        c(sigma = exp(theta[["log_sigma"]]),
+          phi = stats::plogis(theta[["logit_phi"]]))
+      }
+    )
+  )
+}
 
-  # Convert to CSR for the C++ side
-  # We'll build the actual Q in the R backend given hyperparameters
-  n_mesh <- mesh$n
+#' @exportS3Method
+prepare_spatial_structure.spjam_spatial_spde <- function(spatial, model_data) {
+  if (!requireNamespace("fmesher", quietly = TRUE)) {
+    stop("fmesher package required for spatial_spde(). Install with: ",
+         "install.packages('fmesher')", call. = FALSE)
+  }
+  locs <- unique(model_data$locations)
+  dist_mat <- as.matrix(dist(locs))
+  max_dist <- max(dist_mat)
+
+  mesh <- spatial$mesh
+  if (is.null(mesh)) {
+    # The quadrature points span the integration region of the sampling
+    # process, so the mesh is built to cover them
+    mesh <- fmesher::fm_mesh_2d(
+      loc = locs,
+      loc.domain = model_data$quad_locations,
+      max.edge = c(0.1, 0.3) * max_dist
+    )
+  } else if (!inherits(mesh, "fm_mesh_2d")) {
+    stop("'mesh' must be a mesh created by fmesher::fm_mesh_2d()",
+         call. = FALSE)
+  }
+  n <- mesh$n
+
+  A_obs <- mesh_projection(mesh, model_data$locations, "observation locations")
+  A_quad <- mesh_projection(mesh, model_data$quad_locations,
+                            "quadrature points of the sampling process")
+
+  fem <- fmesher::fm_fem(mesh, order = 2)
 
   list(
     type = "spde",
-    spatial_type = 3L,  # SPATIAL_SPDE
-    n_spatial = n_mesh,
+    n_spatial = n,
     mesh = mesh,
-    C_mat = C_mat,
-    G_mat = G_mat,
-    A_mat = A_mat,
-    # Adjacency fields (empty)
-    adj_row_ptr = integer(0),
-    adj_col_idx = integer(0),
-    n_neighbors = integer(0),
-    # GP fields (empty)
-    coords = locs,
-    dist_mat = matrix(0, 0, 0),
-    nu = 1.5,
-    # SPDE CSR will be built per hyperparameter evaluation
-    spde_Q_row_ptr = integer(0),
-    spde_Q_col_idx = integer(0)
+    A_obs = A_obs,
+    A_quad = A_quad,
+    constraints = matrix(0, 0, n),
+    hyper = hyper_table(
+      log_range = c(log(default_range(dist_mat)), log(max_dist * 1e-3),
+                    log(max_dist * 2)),
+      log_sigma = c(0, log(1e-4), log(100))
+    ),
+    precision = function(theta) {
+      spde_precision(fem, exp(theta[["log_range"]]), exp(theta[["log_sigma"]]))
+    },
+    natural = function(theta) {
+      c(range = exp(theta[["log_range"]]), sigma = exp(theta[["log_sigma"]]))
+    }
   )
 }
 
-#' Convert adjacency matrix to CSR format
+#' Hyperparameter table of one spatial field
+#'
+#' @param ... Named vectors \code{c(init, lower, upper)}, one per
+#'   hyperparameter on the optimisation scale.
 #' @keywords internal
-adjacency_to_csr <- function(adj) {
-  if (inherits(adj, "Matrix")) {
-    adj <- as.matrix(adj)
-  }
-  n <- nrow(adj)
-  row_ptr <- integer(n + 1)
-  col_idx <- integer(0)
-  n_neighbors <- integer(n)
+hyper_table <- function(...) {
+  spec <- list(...)
+  data.frame(
+    name = as.character(names(spec)),
+    init = vapply(spec, `[`, numeric(1), 1L),
+    lower = vapply(spec, `[`, numeric(1), 2L),
+    upper = vapply(spec, `[`, numeric(1), 3L),
+    row.names = NULL,
+    stringsAsFactors = FALSE
+  )
+}
 
-  idx <- 0L
-  for (i in seq_len(n)) {
-    row_ptr[i] <- idx
-    neighbors <- which(adj[i, ] != 0 & seq_len(n) != i)
-    n_neighbors[i] <- length(neighbors)
-    col_idx <- c(col_idx, neighbors - 1L)  # 0-based
-    idx <- idx + length(neighbors)
-  }
-  row_ptr[n + 1] <- idx
+#' Starting value of a correlation range: half the median distance between
+#' distinct locations
+#' @keywords internal
+default_range <- function(dist_mat) {
+  median(dist_mat[dist_mat > 0]) * 0.5
+}
 
+#' Index of the nearest row of `targets` for every row of `points`
+#' @keywords internal
+nearest_row <- function(points, targets) {
+  vapply(seq_len(nrow(points)), function(i) {
+    which.min((targets[, 1] - points[i, 1])^2 + (targets[, 2] - points[i, 2])^2)
+  }, integer(1))
+}
+
+#' Projection matrix that picks basis function `idx[i]` for row `i`
+#' @keywords internal
+index_projection <- function(idx, n_spatial) {
+  sparseMatrix(i = seq_along(idx), j = idx, x = 1,
+               dims = c(length(idx), n_spatial))
+}
+
+#' Projections of an areal field
+#'
+#' Observation \code{i} lies in area \code{i}. A quadrature point takes the
+#' area of the nearest observation.
+#' @keywords internal
+areal_projections <- function(model_data, n_areas) {
+  n_obs <- nrow(model_data$locations)
   list(
-    row_ptr = row_ptr,
-    col_idx = col_idx,
-    n_neighbors = n_neighbors
+    A_obs = index_projection(seq_len(n_obs), n_areas),
+    A_quad = index_projection(
+      nearest_row(model_data$quad_locations, model_data$locations), n_areas
+    )
   )
 }
 
-#' Compute BYM2 scaling factor
+#' Projection from mesh vertices to points, which must lie inside the mesh
 #' @keywords internal
-compute_bym2_scale <- function(adj) {
-  n <- nrow(adj)
-  # Build ICAR precision matrix Q = D - A
-  D <- diag(rowSums(adj != 0))
-  A <- adj
-  diag(A) <- 0
-  Q <- D - A
-
-  # Add small jitter for invertibility (ICAR is rank-deficient)
-  Q_reg <- Q + diag(1e-6, n)
-
-  # Geometric mean of marginal variances = exp(mean(log(diag(solve(Q_reg)))))
-  marginal_var <- diag(solve(Q_reg))
-  scale_factor <- exp(mean(log(pmax(marginal_var, 1e-10))))
-
-  scale_factor
+mesh_projection <- function(mesh, points, what) {
+  A <- fmesher::fm_basis(mesh, loc = points)
+  outside <- abs(Matrix::rowSums(A) - 1) > 1e-8
+  if (any(outside)) {
+    stop(sprintf(paste0("%d of the %s lie outside the mesh; the mesh must ",
+                        "cover the bounding box of the locations extended by ",
+                        "10%% on every side"),
+                 sum(outside), what), call. = FALSE)
+  }
+  A
 }
 
-#' Build GP covariance Cholesky for given hyperparameters
+#' Symmetric 0/1 adjacency matrix with zero diagonal
 #' @keywords internal
-build_gp_cholesky <- function(dist_mat, range, sigma, nu) {
-  n <- nrow(dist_mat)
-  C <- matrix(0, n, n)
+as_adjacency_matrix <- function(adjacency) {
+  W <- (as.matrix(adjacency) != 0) * 1
+  dimnames(W) <- NULL
+  diag(W) <- 0
+  if (!isSymmetric(W)) {
+    stop("'adjacency' must be symmetric: if area i neighbours area j, ",
+         "area j neighbours area i", call. = FALSE)
+  }
+  W
+}
 
-  for (i in seq_len(n)) {
-    C[i, i] <- sigma^2 + 1e-6  # Small jitter for numerical stability
-    for (j in seq_len(i - 1)) {
-      d <- dist_mat[i, j]
-      if (nu <= 0.75) {
-        # Exponential
-        C[i, j] <- sigma^2 * exp(-d / range)
-      } else if (nu <= 2.0) {
-        # Matern 3/2
-        r <- sqrt(3) * d / range
-        C[i, j] <- sigma^2 * (1 + r) * exp(-r)
-      } else {
-        # Matern 5/2
-        r <- sqrt(5) * d / range
-        C[i, j] <- sigma^2 * (1 + r + r^2 / 3) * exp(-r)
-      }
-      C[j, i] <- C[i, j]
+#' Connected component of every node of an adjacency graph
+#' @keywords internal
+graph_components <- function(W) {
+  n <- nrow(W)
+  comp <- integer(n)
+  current <- 0L
+  for (start in seq_len(n)) {
+    if (comp[start] != 0L) next
+    current <- current + 1L
+    frontier <- start
+    comp[start] <- current
+    while (length(frontier) > 0) {
+      reached <- which(colSums(W[frontier, , drop = FALSE]) > 0 & comp == 0L)
+      comp[reached] <- current
+      frontier <- reached
     }
   }
-
-  L <- tryCatch(
-    t(chol(C)),
-    error = function(e) {
-      # Add more jitter
-      diag(C) <- diag(C) + 1e-4
-      t(chol(C))
-    }
-  )
-
-  as.numeric(t(L))  # Row-major flat for C++
+  comp
 }
 
-#' Build SPDE precision matrix for given hyperparameters
+#' Sum-to-zero constraints, one row per connected component
 #' @keywords internal
-build_spde_precision <- function(spde_info, range, sigma) {
-  # kappa = sqrt(8 * nu) / range, for nu = 1 (alpha = 2)
+component_constraints <- function(W) {
+  comp <- graph_components(W)
+  outer(seq_len(max(comp)), comp, "==") * 1
+}
+
+#' Covariance of a scaled intrinsic CAR field
+#'
+#' Generalised inverse of the ICAR structure matrix \code{D - W} under a
+#' sum-to-zero constraint per connected component, scaled within each
+#' component so that the geometric mean of the marginal variances is one
+#' (Sorbye and Rue 2014; Riebler et al. 2016). An area without neighbours gets
+#' unit variance (Freni-Sterrantino et al. 2018).
+#' @keywords internal
+scaled_icar_covariance <- function(W) {
+  n <- nrow(W)
+  comp <- graph_components(W)
+  R <- matrix(0, n, n)
+  for (k in seq_len(max(comp))) {
+    idx <- which(comp == k)
+    m <- length(idx)
+    if (m == 1L) {
+      R[idx, idx] <- 1
+      next
+    }
+    Wk <- W[idx, idx, drop = FALSE]
+    Qk <- diag(rowSums(Wk), m) - Wk
+    # (Q + 11')^{-1} equals the generalised inverse plus 11' / m^2
+    G <- solve(Qk + 1) - 1 / m^2
+    R[idx, idx] <- G / exp(mean(log(diag(G))))
+  }
+  R
+}
+
+#' Matern covariance matrix with smoothness 0.5, 1.5 or 2.5
+#' @keywords internal
+matern_covariance <- function(dist_mat, range, sigma, nu) {
+  if (nu <= 0.75) {
+    C <- exp(-dist_mat / range)
+  } else if (nu <= 2.0) {
+    r <- sqrt(3) * dist_mat / range
+    C <- (1 + r) * exp(-r)
+  } else {
+    r <- sqrt(5) * dist_mat / range
+    C <- (1 + r + r^2 / 3) * exp(-r)
+  }
+  # Small nugget for numerical stability
+  sigma^2 * C + diag(1e-6, nrow(dist_mat))
+}
+
+#' Precision and its log-determinant from a covariance matrix
+#'
+#' Returns \code{NULL} if the covariance is not numerically positive definite.
+#' @keywords internal
+covariance_precision <- function(C) {
+  U <- tryCatch(chol(C), error = function(e) NULL)
+  if (is.null(U)) {
+    return(NULL)
+  }
+  list(Q = chol2inv(U), log_det = -2 * sum(log(diag(U))))
+}
+
+#' Log-determinant of a symmetric positive definite matrix
+#' @keywords internal
+log_determinant <- function(M) {
+  as.numeric(determinant(M, logarithm = TRUE)$modulus)
+}
+
+#' SPDE precision of a Matern field with smoothness 1 on a mesh
+#'
+#' \code{Q = tau^2 * (kappa^4 * C + 2 * kappa^2 * G1 + G2)} (Lindgren, Rue and
+#' Lindstrom 2011, alpha = 2 in two dimensions), with
+#' \code{kappa = sqrt(8) / range} and \code{tau} chosen so that the marginal
+#' standard deviation is \code{sigma}.
+#'
+#' @param fem Finite element matrices from \code{fmesher::fm_fem(mesh, order = 2)}.
+#' @keywords internal
+spde_precision <- function(fem, range, sigma) {
   kappa <- sqrt(8) / range
-  tau <- 1 / (sigma * sqrt(4 * pi * kappa^2))
-
-  # Q = tau^2 * (kappa^4 * C + 2 * kappa^2 * G)
-  Q <- tau^2 * (kappa^4 * spde_info$C_mat + 2 * kappa^2 * spde_info$G_mat)
-
-  # Convert to CSR
-  Q_sparse <- Matrix::drop0(Q, tol = 1e-15)
-  Q_csc <- as(Q_sparse, "dgCMatrix")
-
-  # dgCMatrix stores in CSC (compressed sparse column)
-  # Convert to CSR by transposing
-  Q_csr <- Matrix::t(Q_csc)
-
-  list(
-    row_ptr = Q_csr@p,
-    col_idx = Q_csr@i,
-    vals = Q_csr@x
+  tau2 <- 1 / (4 * pi * kappa^2 * sigma^2)
+  Q <- Matrix::forceSymmetric(
+    tau2 * (kappa^4 * fem$c0 + 2 * kappa^2 * fem$g1 + fem$g2)
   )
+  log_det <- tryCatch(
+    as.numeric(Matrix::determinant(Q, logarithm = TRUE)$modulus),
+    error = function(e) NA_real_
+  )
+  if (!is.finite(log_det)) {
+    return(NULL)
+  }
+  list(Q = as.matrix(Q), log_det = log_det)
+}
+
+#' Compressed row storage of a sparse matrix (0-based column indices)
+#' @keywords internal
+sparse_rows <- function(A) {
+  A <- as(as(as(A, "dMatrix"), "generalMatrix"), "RsparseMatrix")
+  list(row_ptr = A@p, col_idx = A@j, vals = A@x)
 }
