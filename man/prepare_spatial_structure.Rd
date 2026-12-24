@@ -16,7 +16,8 @@ does not depend on the kind of field:
 \item{n_spatial}{Number of basis functions (locations, areas or mesh
 vertices).}
 \item{A_obs, A_quad}{Sparse projections from the basis functions to the
-observations and to the quadrature points.}
+observations and to the quadrature points, whose first rows are the
+observations.}
 \item{constraints}{Matrix with one row per linear constraint
 \code{constraints \%*\% field = 0}.}
 \item{hyper}{Data frame of the hyperparameters of one field on the

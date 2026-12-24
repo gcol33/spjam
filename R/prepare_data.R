@@ -94,48 +94,69 @@ prepare_model_data <- function(formula, data, locations, family,
   )
 }
 
+#' Integration region of the sampling process
+#'
+#' Bounding box of the locations extended by 10% on every side.
+#'
+#' @return \code{region_bounds()}: list with the vectors \code{lower} and
+#'   \code{upper}. \code{region_corners()}: matrix of the four corners.
+#' @keywords internal
+region_bounds <- function(loc_mat) {
+  lower <- apply(loc_mat, 2, min)
+  upper <- apply(loc_mat, 2, max)
+  buffer <- 0.1 * (upper - lower)
+  list(lower = unname(lower - buffer), upper = unname(upper + buffer))
+}
+
+#' @rdname region_bounds
+#' @keywords internal
+region_corners <- function(loc_mat) {
+  b <- region_bounds(loc_mat)
+  cbind(c(b$lower[1], b$upper[1], b$upper[1], b$lower[1]),
+        c(b$lower[2], b$lower[2], b$upper[2], b$upper[2]))
+}
+
 #' Generate quadrature points for LGCP integral
+#'
+#' Berman-Turner rule (Berman and Turner 1992; Baddeley and Turner 2000): the
+#' region is divided into equal grid cells, the quadrature points are the
+#' observations followed by the cell centres, and the area of a cell is shared
+#' equally by the quadrature points in it. Every observation has a positive
+#' weight, so the intensity at an observation always enters the integral and
+#' the likelihood is bounded however rough the field is.
+#'
+#' @return List with \code{locations} (the first \code{nrow(loc_mat)} rows are
+#'   the observations), \code{Z_quad} and \code{weights}.
 #' @keywords internal
 generate_quadrature <- function(loc_mat, sampling_spec, Z_samp) {
-  n_quad <- sampling_spec$integration_points %||% 1000L
+  n_side <- ceiling(sqrt(sampling_spec$integration_points %||% 1000L))
 
-  # Bounding box with 10% buffer
-  xrange <- range(loc_mat[, 1])
-  yrange <- range(loc_mat[, 2])
-  dx <- diff(xrange)
-  dy <- diff(yrange)
-  xmin <- xrange[1] - 0.1 * dx
-  xmax <- xrange[2] + 0.1 * dx
-  ymin <- yrange[1] - 0.1 * dy
-  ymax <- yrange[2] + 0.1 * dy
-
-  # Regular grid
-  n_side <- ceiling(sqrt(n_quad))
-  x_grid <- seq(xmin, xmax, length.out = n_side)
-  y_grid <- seq(ymin, ymax, length.out = n_side)
-  quad_locs <- expand.grid(x = x_grid, y = y_grid)
-  quad_locs <- as.matrix(quad_locs)
-
-  # Equal weights (area per quadrature point)
-  area <- (xmax - xmin) * (ymax - ymin)
-  n_actual <- nrow(quad_locs)
-  weights <- rep(area / n_actual, n_actual)
-
-  # Build design matrix at quadrature points
-  # An intercept column is 1 everywhere
-  p_samp <- ncol(Z_samp)
-  is_intercept <- colnames(Z_samp) == "(Intercept)"
-  Z_quad <- matrix(0.0, nrow = n_actual, ncol = p_samp)
-  Z_quad[, is_intercept] <- 1.0
-
-  # For non-intercept covariates, nearest-neighbor interpolation
-  if (!all(is_intercept)) {
-    Z_quad <- Z_samp[nearest_row(quad_locs, loc_mat), , drop = FALSE]
+  region <- region_bounds(loc_mat)
+  lower <- region$lower
+  width <- (region$upper - lower) / n_side
+  if (any(width <= 0)) {
+    stop("the locations have no extent in one of the two coordinates, so ",
+         "their bounding box has no area to integrate the sampling ",
+         "intensity over", call. = FALSE)
   }
 
+  centres <- as.matrix(expand.grid(
+    x = lower[1] + (seq_len(n_side) - 0.5) * width[1],
+    y = lower[2] + (seq_len(n_side) - 0.5) * width[2]
+  ))
+
+  # Grid cell of every observation, numbered like the rows of `centres`
+  col <- floor((loc_mat[, 1] - lower[1]) / width[1])
+  row <- floor((loc_mat[, 2] - lower[2]) / width[2])
+  cell <- c(1 + col + n_side * row, seq_len(n_side^2))
+  weights <- prod(width) / tabulate(cell, n_side^2)[cell]
+
+  # Covariates at a cell centre are those of the nearest observation
+  Z_grid <- Z_samp[nearest_row(centres, loc_mat), , drop = FALSE]
+
   list(
-    locations = quad_locs,
-    Z_quad = Z_quad,
+    locations = rbind(unname(loc_mat), unname(centres)),
+    Z_quad = rbind(Z_samp, Z_grid),
     weights = weights
   )
 }

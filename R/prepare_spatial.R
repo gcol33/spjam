@@ -8,7 +8,8 @@
 #'   \item{n_spatial}{Number of basis functions (locations, areas or mesh
 #'     vertices).}
 #'   \item{A_obs, A_quad}{Sparse projections from the basis functions to the
-#'     observations and to the quadrature points.}
+#'     observations and to the quadrature points, whose first rows are the
+#'     observations.}
 #'   \item{constraints}{Matrix with one row per linear constraint
 #'     \code{constraints \%*\% field = 0}.}
 #'   \item{hyper}{Data frame of the hyperparameters of one field on the
@@ -34,12 +35,14 @@ prepare_spatial_structure.spjam_spatial_gp <- function(spatial, model_data) {
   nu <- spatial$nu
   dist_mat <- as.matrix(dist(locs))
   max_dist <- max(dist_mat)
+  A_obs <- index_projection(nearest_row(model_data$locations, locs), n)
+  A_grid <- index_projection(nearest_row(grid_locations(model_data), locs), n)
 
   list(
     type = "gp",
     n_spatial = n,
-    A_obs = index_projection(nearest_row(model_data$locations, locs), n),
-    A_quad = index_projection(nearest_row(model_data$quad_locations, locs), n),
+    A_obs = A_obs,
+    A_quad = rbind(A_obs, A_grid),
     constraints = matrix(0, 0, n),
     hyper = hyper_table(
       log_range = c(log(default_range(dist_mat)), log(1e-4), log(max_dist * 2)),
@@ -149,11 +152,12 @@ prepare_spatial_structure.spjam_spatial_spde <- function(spatial, model_data) {
 
   mesh <- spatial$mesh
   if (is.null(mesh)) {
-    # The quadrature points span the integration region of the sampling
-    # process, so the mesh is built to cover them
+    # The mesh covers the integration region of the sampling process. Its
+    # vertices do not depend on where the observations lie: a vertex at every
+    # observation lets the field rise at the points alone, which reads as
+    # clustering of the sampling locations.
     mesh <- fmesher::fm_mesh_2d(
-      loc = locs,
-      loc.domain = model_data$quad_locations,
+      loc.domain = region_corners(model_data$locations),
       max.edge = c(0.1, 0.3) * max_dist
     )
   } else if (!inherits(mesh, "fm_mesh_2d")) {
@@ -163,7 +167,7 @@ prepare_spatial_structure.spjam_spatial_spde <- function(spatial, model_data) {
   n <- mesh$n
 
   A_obs <- mesh_projection(mesh, model_data$locations, "observation locations")
-  A_quad <- mesh_projection(mesh, model_data$quad_locations,
+  A_grid <- mesh_projection(mesh, grid_locations(model_data),
                             "quadrature points of the sampling process")
 
   fem <- fmesher::fm_fem(mesh, order = 2)
@@ -173,7 +177,7 @@ prepare_spatial_structure.spjam_spatial_spde <- function(spatial, model_data) {
     n_spatial = n,
     mesh = mesh,
     A_obs = A_obs,
-    A_quad = A_quad,
+    A_quad = rbind(A_obs, A_grid),
     constraints = matrix(0, 0, n),
     hyper = hyper_table(
       log_range = c(log(default_range(dist_mat)), log(max_dist * 1e-3),
@@ -228,19 +232,23 @@ index_projection <- function(idx, n_spatial) {
                dims = c(length(idx), n_spatial))
 }
 
+#' Locations of the quadrature points that are not observations
+#' @keywords internal
+grid_locations <- function(model_data) {
+  model_data$quad_locations[-seq_len(nrow(model_data$locations)), , drop = FALSE]
+}
+
 #' Projections of an areal field
 #'
-#' Observation \code{i} lies in area \code{i}. A quadrature point takes the
-#' area of the nearest observation.
+#' Observation \code{i} lies in area \code{i}. A grid point of the quadrature
+#' takes the area of the nearest observation.
 #' @keywords internal
 areal_projections <- function(model_data, n_areas) {
-  n_obs <- nrow(model_data$locations)
-  list(
-    A_obs = index_projection(seq_len(n_obs), n_areas),
-    A_quad = index_projection(
-      nearest_row(model_data$quad_locations, model_data$locations), n_areas
-    )
+  A_obs <- index_projection(seq_len(nrow(model_data$locations)), n_areas)
+  A_grid <- index_projection(
+    nearest_row(grid_locations(model_data), model_data$locations), n_areas
   )
+  list(A_obs = A_obs, A_quad = rbind(A_obs, A_grid))
 }
 
 #' Projection from mesh vertices to points, which must lie inside the mesh

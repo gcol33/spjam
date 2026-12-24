@@ -8,9 +8,13 @@ spatial_spde(mesh = NULL, range_prior = NULL, sigma_prior = NULL)
 }
 \arguments{
 \item{mesh}{A mesh created by \code{fmesher::fm_mesh_2d()}. It must cover
-the bounding box of the locations extended by 10\\% on every side, which
+the bounding box of the locations extended by 10\% on every side, which
 is the integration region of the sampling process. If \code{NULL}, a
-mesh is built from the locations.}
+mesh of this region is built, with edges of at most a tenth of the largest
+distance between locations. Vertices placed at the observations
+(\code{loc} in \code{fmesher::fm_mesh_2d()}) are not advisable: the field
+can then rise at the observations alone, which inflates the variance of
+the sampling field.}
 
 \item{range_prior}{Prior on the practical range.}
 

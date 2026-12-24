@@ -6,7 +6,16 @@
 \usage{
 generate_quadrature(loc_mat, sampling_spec, Z_samp)
 }
+\value{
+List with \code{locations} (the first \code{nrow(loc_mat)} rows are
+the observations), \code{Z_quad} and \code{weights}.
+}
 \description{
-Generate quadrature points for LGCP integral
+Berman-Turner rule (Berman and Turner 1992; Baddeley and Turner 2000): the
+region is divided into equal grid cells, the quadrature points are the
+observations followed by the cell centres, and the area of a cell is shared
+equally by the quadrature points in it. Every observation has a positive
+weight, so the intensity at an observation always enters the integral and
+the likelihood is bounded however rough the field is.
 }
 \keyword{internal}

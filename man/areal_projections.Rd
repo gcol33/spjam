@@ -7,7 +7,7 @@
 areal_projections(model_data, n_areas)
 }
 \description{
-Observation \code{i} lies in area \code{i}. A quadrature point takes the
-area of the nearest observation.
+Observation \code{i} lies in area \code{i}. A grid point of the quadrature
+takes the area of the nearest observation.
 }
 \keyword{internal}

@@ -153,7 +153,7 @@ test_that("spjam() accepts a sampling specification object", {
 
   expect_s3_class(fit, "spjam_fit")
   expect_equal(deparse(fit$formula$sampling), "~1")
-  expect_equal(length(fit$.internal$model_data$quad_weights), 100)
+  expect_equal(length(fit$.internal$model_data$quad_weights), 100 + nrow(dat))
 })
 
 test_that("spjam() rejects sampling specifications the quadrature does not cover", {
@@ -332,10 +332,78 @@ test_that("areal models map observation i to area i", {
   si <- fit$.internal$spatial_info
 
   expect_equal(as.matrix(si$A_obs), diag(n), ignore_attr = TRUE)
-  # Every quadrature point lies in one area; the second of two areas with
-  # the same centroid receives none
+  # Every quadrature point lies in one area. No grid point falls to the second
+  # of two areas with the same centroid, only its own observation
   expect_true(all(Matrix::rowSums(si$A_quad) == 1))
-  expect_equal(sum(si$A_quad[, 2]), 0)
+  expect_equal(sum(si$A_quad[, 2]), 1)
+})
+
+test_that("quadrature weights cover the region and every observation", {
+  set.seed(3)
+  n <- 40
+  dat <- data.frame(abundance = 1L, z = rnorm(n),
+                    x = c(rnorm(30, 1, 0.02), runif(10, 0, 3)),
+                    y = c(rnorm(30, 1, 0.02), runif(10, 0, 2)))
+  md <- prepare_model_data(
+    spjam_formula(abundance ~ 1, sampling = ~ z), dat, ~ x + y,
+    spjam_family("poisson"), sampling_lgcp(400)
+  )
+  area <- 1.2^2 * diff(range(dat$x)) * diff(range(dat$y))
+
+  expect_length(md$quad_weights, n + 400)
+  expect_equal(sum(md$quad_weights), area)
+  expect_true(all(md$quad_weights > 0))
+  expect_equal(md$quad_locations[seq_len(n), ], md$locations,
+               ignore_attr = TRUE)
+  expect_equal(md$Z_quad[seq_len(n), 2], dat$z, ignore_attr = TRUE)
+
+  # The rule integrates a smooth intensity
+  f <- function(p) exp(0.5 * p[, 1] - 0.3 * p[, 2])
+  lo <- region_bounds(md$locations)$lower
+  hi <- region_bounds(md$locations)$upper
+  exact <- (exp(0.5 * hi[1]) - exp(0.5 * lo[1])) / 0.5 *
+    (exp(-0.3 * lo[2]) - exp(-0.3 * hi[2])) / 0.3
+  expect_equal(sum(md$quad_weights * f(md$quad_locations)), exact,
+               tolerance = 1e-3)
+
+  dat$y <- 1
+  expect_error(
+    prepare_model_data(spjam_formula(abundance ~ 1), dat, ~ x + y,
+                       spjam_family("poisson"), sampling_lgcp(400)),
+    "no extent in one of the two coordinates"
+  )
+})
+
+test_that("clustered locations do not make the sampling field diverge", {
+  set.seed(3)
+  n <- 60
+  dat <- data.frame(abundance = rpois(n, 5),
+                    x = c(rnorm(40, 1, 0.05), runif(20, 0, 3)),
+                    y = c(rnorm(40, 1, 0.05), runif(20, 0, 3)))
+  fit <- spjam(abundance ~ 1, data = dat, locations = ~ x + y,
+               shared = latent_independent(),
+               control = list(n_samples = 5, verbose = FALSE), seed = 1)
+
+  # Without the observations in the quadrature sigma_samp ends at its upper
+  # bound of 100
+  expect_lt(fit$hyperparams$sigma_samp, 10)
+})
+
+test_that("spatial_spde() without a mesh fits evenly sampled data", {
+  skip_if_not_installed("fmesher")
+  skip_on_cran()
+  set.seed(3)
+  n <- 60
+  dat <- data.frame(abundance = rpois(n, 5), x = runif(n, 0, 3),
+                    y = runif(n, 0, 3))
+  fit <- spjam(abundance ~ 1, data = dat, locations = ~ x + y,
+               spatial = spatial_spde(), shared = latent_independent(),
+               control = list(n_samples = 5, verbose = FALSE), seed = 1)
+
+  expect_true(fit$converged)
+  expect_true(all(is.finite(fit$draws)))
+  # The locations are uniform, so the sampling field has little variance
+  expect_lt(fit$hyperparams$sigma_samp, 1.5)
 })
 
 test_that("an intrinsic CAR model with a shared field is fitted", {

@@ -7,8 +7,10 @@
 sampling_lgcp(integration_points = 1000, boundary = NULL)
 }
 \arguments{
-\item{integration_points}{Number of integration points for the intensity
-integral. Default 1000.}
+\item{integration_points}{Number of grid cells for the intensity integral
+over the bounding box of the locations extended by 10\% on every side,
+rounded up to a square number. Default 1000. The integration points are
+the cell centres and the observations.}
 
 \item{boundary}{An sf polygon defining the study region boundary.}
 }
